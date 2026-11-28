@@ -96,7 +96,8 @@ Monitor::OwnChain Monitor::ownChain(int64_t nowSeconds) const {
 
 size_t Monitor::countingLocked(const OwnChain& own, std::string* signal) const {
     const size_t quorum = confirmedLocked();
-    const bool byOwn = own.holds && episodes_.size() >= settings_.episodes;
+    // BASELINE (CI comparison only, never merged): the quorum alone, as on master
+    const bool byOwn = false && own.holds && episodes_.size() >= settings_.episodes;
     if (quorum >= settings_.episodes) {
         *signal = byOwn ? "quorum+own-chain" : "quorum";
         return byOwn ? episodes_.size() : quorum;
