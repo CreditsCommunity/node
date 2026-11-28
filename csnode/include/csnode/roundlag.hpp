@@ -15,12 +15,25 @@
 // signed, hashed or validated.
 //
 // - an episode is a local round in which the node saw a message two or more rounds ahead. The round
-//   in a packet header is the sender's word only, so an episode counts only when it is confirmed: at
-//   that moment a quorum of distinct neighbours (at least 3, and more than half of them) announced a
-//   last block at least two above the node's own. One peer, or a few, sending inflated rounds never
-//   make the node lag here, let alone reset its network;
-// - the node lags while the last `window` seconds hold at least `episodes` confirmed episodes, and
-//   the lag persists once it has lagged for `persistAfter` seconds;
+//   in a packet header is the sender's word only, so episodes count only when something the sender
+//   cannot forge confirms them, one of two signals:
+//   - quorum: when the episode was seen, a quorum of distinct neighbours (at least 3, and more than
+//     half of them) announced a last block at least two above the node's own;
+//   - own chain: over the whole window the node's own chain says it does not follow the rounds (the
+//     2026-11-27 incident: a quarter of the round packages arrived, the head was kept by SYNC of a
+//     few blocks every few seconds and the neighbours' announcements were too stale for a quorum).
+//     All of: the window is covered by samples, the chain advanced at least window/10 blocks (not a
+//     network-wide stall), the node was never more than `nearHead` blocks behind its round (not a
+//     catch-up from far behind: start-up, downtime, snapshot), more than half of the blocks stored
+//     came by SYNC and the node started a round for fewer than half of them. Blocks are stored only
+//     with their signatures checked; a peer cannot make the node take them by SYNC instead of from
+//     its rounds without keeping its round packages from it, the very fault this resets for, and
+//     fake round tables only add rounds (no lag) or move the round far ahead (not near the head).
+//   One peer, or a few, sending inflated rounds never make the node lag here, let alone reset its
+//   network;
+// - the node lags while the last `window` seconds hold at least `episodes` episodes confirmed by a
+//   quorum, or at least `episodes` episodes while the own-chain signal holds; the lag persists once it
+//   has lagged for `persistAfter` seconds. The lines and the status file say which signal it was;
 // - while it persists: a ROUND LAG warning that says what the node does about it, every `warnEvery`
 //   seconds, and a network reset (connections and peer table rebuilt, as a restart would), the first
 //   one at once, then after `resetEvery` seconds, doubling up to `resetMaxInterval`, and never more
@@ -43,6 +56,7 @@ struct Settings {
     int64_t resetEvery = 900;    // after a reset, the next one at the earliest; doubles after each
     int64_t resetMaxInterval = 4 * 3600;  // the doubling stops there
     size_t resetsPerHour = 2;    // never more in the last hour
+    uint64_t nearHead = 100;     // own-chain signal: never further behind its round than this
 };
 
 // whether the node is really behind, from what it can check itself: its own last block against
@@ -70,6 +84,22 @@ public:
     // Returns true for the first message of that round (the one to log)
     bool onLag(int64_t nowSeconds, uint64_t round, const std::string& sender, bool confirmed);
 
+    // every tick, before tick(): the node's own chain (own-chain signal). lastSeq: its last block;
+    // round: its current round; synced: blocks stored by SYNC since the start; roundsStarted: rounds
+    // it started (round tables taken) since the start
+    void onChain(int64_t nowSeconds, uint64_t lastSeq, uint64_t round, uint64_t synced, uint64_t roundsStarted);
+
+    // the own-chain signal over the window
+    struct OwnChain {
+        bool holds = false;
+        bool covered = false;     // samples over the whole window
+        uint64_t blocks = 0;      // the chain advanced by
+        uint64_t synced = 0;      // of them stored by SYNC
+        uint64_t rounds = 0;      // rounds started
+        uint64_t maxBehind = 0;   // the most the node was behind its round
+    };
+    OwnChain ownChain(int64_t nowSeconds) const;
+
     // every few seconds: what to log and whether to reset the network sessions. resetAllowed false
     // (FORK HELD: the node refuses the chain its neighbours are on, so it "lags" by design): the lag is
     // reported, the status kept, but no reset is made or counted
@@ -88,6 +118,10 @@ public:
 
 private:
     void pruneLocked(int64_t nowSeconds) const;
+    OwnChain ownChainLocked() const;
+    // the episodes that count now and which signal confirmed them ("" when none)
+    size_t countingLocked(const OwnChain& own, std::string* signal) const;
+    std::string confirmationLocked(size_t count, const std::string& signal, const OwnChain& own) const;
 
     Settings settings_;
     mutable std::mutex mutex_;
@@ -99,6 +133,15 @@ private:
     size_t confirmedLocked() const;
     mutable std::map<uint64_t, Episode> episodes_;  // by local round
     std::deque<int64_t> resetTimes_;                // the resets of the last hour
+    struct ChainSample {
+        int64_t time = 0;
+        uint64_t lastSeq = 0;
+        uint64_t round = 0;
+        uint64_t synced = 0;
+        uint64_t rounds = 0;
+    };
+    mutable std::deque<ChainSample> chain_;          // the window's samples, oldest first
+    std::string signal_;                            // the signal of the current lag
     int64_t lagSince_ = 0;       // monotonic, 0: not lagging
     bool persistent_ = false;
     int64_t lastWarning_ = 0;
