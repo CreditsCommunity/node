@@ -180,6 +180,9 @@ Everything listed here is in release 4.2.532-community.20.2 or earlier.
   10 minutes, it logs `ROUND LAG` and rebuilds its network connections, with backoff and never while
   FORK HELD. The Docker healthcheck reports unhealthy while the lag lasts.
   [#198](https://github.com/CreditsCommunity/node/pull/198)
+  A node that receives only part of the rounds and keeps its head by SYNC is confirmed by its own
+  chain too: most blocks of the last 10 minutes came by SYNC, with few rounds followed, while it
+  stayed near the head and the chain advanced. The log line says which signal confirmed the lag.
 - **The sides of a network partition find each other again.** A node remembers the peers it lost
   in a cut after they had answered it and pings them again with backoff, contacts the boot nodes
   missing from its routing table every 10 minutes, and asks routing-table peers that are not yet
