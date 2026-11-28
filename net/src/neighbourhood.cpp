@@ -1,5 +1,10 @@
 #include <neighbourhood.hpp>
 
+#include <algorithm>
+#include <cstdio>
+#include <cstdlib>
+#include <vector>
+
 #include <cscrypto/cscrypto.hpp>
 #include <csnode/configholder.hpp>
 #include <csnode/conveyer.hpp>
@@ -123,7 +128,60 @@ void Neighbourhood::gotVersionReply(const cs::PublicKey& sender, const Packet& p
     tryToAddNew(sender, info);
 }
 
+bool Neighbourhood::testPongLost(const cs::PublicKey& sender) {
+#ifdef CREDITS_TESTNET
+    std::lock_guard tl(testMutex_);
+    if (testPct_ < 0) {
+        testPct_ = 0;
+        unsigned long long from = 0;
+        int pct = 0;
+        const char* text = std::getenv("CS_TEST_DROP_ROUNDS");
+        if (text != nullptr && std::sscanf(text, "%llu,%d", &from, &pct) == 2 && pct > 0 && pct <= 100) {
+            testFrom_ = from;
+            testPct_ = pct;
+        }
+    }
+    if (testPct_ == 0 || node_->getBlockChain().getLastSeq() < testFrom_) {
+        return false;
+    }
+    if (!testChosen_) {
+        // pct % of the neighbours of the moment (at least one kept), and every later one, go silent
+        testChosen_ = true;
+        std::vector<cs::PublicKey> keys;
+        {
+            std::lock_guard lock(neighbourMutex_);
+            for (const auto& n : neighbours_) {
+                keys.push_back(n.first);
+            }
+        }
+        std::sort(keys.begin(), keys.end());
+        const size_t lost = keys.size() * static_cast<size_t>(testPct_) / 100;
+        const size_t live = std::max<size_t>(1, keys.size() - lost);
+        testLive_.insert(keys.begin(), keys.begin() + static_cast<std::ptrdiff_t>(std::min(live, keys.size())));
+        cswarning() << "NEIGHBOURHOOD> test fault: the pongs of " << keys.size() - testLive_.size() << " of " << keys.size()
+                    << " neighbours lost until the next network reset (CS_TEST_DROP_ROUNDS, test network build)";
+    }
+    return testLive_.count(sender) == 0;
+#else
+    (void)sender;
+    return false;
+#endif
+}
+
+void Neighbourhood::testLiftFault() {
+#ifdef CREDITS_TESTNET
+    std::lock_guard tl(testMutex_);
+    testPct_ = 0;
+    testLive_.clear();
+#endif
+}
+
 void Neighbourhood::gotPong(const cs::PublicKey& sender, const Packet& pack) {
+#ifdef CREDITS_TESTNET
+    if (testPongLost(sender)) {
+        return;
+    }
+#endif
     cs::Sequence sequence = 0;
     bool result = false;
 

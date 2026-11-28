@@ -338,6 +338,21 @@ void Node::onRoundLagTick() {
             }
             std::sort(testResetAt_.begin(), testResetAt_.end(), std::greater<cs::Sequence>());
         }
+        // CS_TEST_DROP_ROUNDS=from,pct: from block `from` on, every round table (all copies, the answers
+        // to round requests too) of pct % of the rounds is dropped, as on the mainnet node that got a
+        // quarter of the round packages and kept its head by SYNC (2026-11-27); the next network reset
+        // lifts it, as a restart did there. CI reproduces the partial reception with it: over TCP a
+        // dropped packet is sent again, and a dead connection is redialled within seconds
+        if (const char* text = std::getenv("CS_TEST_DROP_ROUNDS")) {
+            unsigned long long from = 0;
+            int pct = 0;
+            if (std::sscanf(text, "%llu,%d", &from, &pct) == 2 && pct > 0 && pct <= 100) {
+                testDropRoundsFrom_ = from;
+                testDropRoundsPct_ = pct;
+                cswarning() << "ROUND LAG: test fault: the round tables of " << pct << "% of the rounds dropped from block " << from
+                            << " until the next network reset (CS_TEST_DROP_ROUNDS, test network build)";
+            }
+        }
     }
     if (!testResetAt_.empty() && blockChain_.getLastSeq() >= testResetAt_.back()) {
         cswarning() << "ROUND LAG: test network reset at block " << blockChain_.getLastSeq()
@@ -347,6 +362,9 @@ void Node::onRoundLagTick() {
     }
 #endif
     const auto now = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    // the own-chain signal: what the node's own chain says about the rounds it follows
+    roundLag_.onChain(now, blockChain_.getLastSeq(), cs::Conveyer::instance().currentRoundNumber(), blockChain_.syncedBlocksStored(),
+                      roundsStarted_.load(std::memory_order_relaxed));
     // no network reset while a fork is held: the neighbours are ahead on the chain the node refuses
     const auto tick = roundLag_.tick(now, !blockChain_.forkHeldRecord().has_value());
     if (!tick.text.empty()) {
@@ -359,6 +377,12 @@ void Node::onRoundLagTick() {
     }
     if (tick.reset) {
         transport_->resetNetwork();
+#ifdef CREDITS_TESTNET
+        if (testDropRoundsPct_.exchange(0) > 0) {
+            cswarning() << "ROUND LAG: test fault lifted by the network reset after " << testDroppedRounds_.load()
+                        << " round(s) dropped (CS_TEST_DROP_ROUNDS, test network build)";
+        }
+#endif
     }
     // written at the start too: a file left by an earlier run must not keep the container unhealthy
     if (tick.statusChanged || !roundLagStatusWritten_) {
@@ -817,6 +841,7 @@ bool Node::initRunning() {
     cslog() << "Blockchain is ready, contains " << WithDelimiters(stat_.totalTransactions()) << " transactions";
     // full digest once here, before taking part in the network; incremental from now on
     logStateDigest(blockChain_.getLastSeq());
+    logCommunityBootstrapSettings();
 
 #ifdef NODE_API
     api_->run();
@@ -1543,6 +1568,28 @@ cs::BootstrapWeight Node::calculateBootStrapWeight(const cs::PublicKeys& confida
     return cs::bootstrapWeight(initialConfidants_, confidants);
 }
 
+
+// one line at the start: is the community bootstrap fallback armed, with how many keys and which wait
+void Node::logCommunityBootstrapSettings() const {
+    const auto& settings = cs::ConfigHolder::instance().config()->getCommunityBootstrapSettings();
+    if (settings.confidants.empty()) {
+        cslog() << "COMMUNITY BOOTSTRAP: fallback off (" << (settings.source.empty() ? std::string("no keys") : settings.source) << ")";
+        return;
+    }
+    const auto& keys = settings.confidants;
+    const bool listed = std::find(keys.begin(), keys.end(), solver_->getPublicKey()) != keys.end();
+    cslog() << "COMMUNITY BOOTSTRAP: fallback armed, " << keys.size() << " keys from " << settings.source
+            << (listed ? " (this node is listed)" : "") << ", wait " << settings.stallMinutes
+            << " min: after that long without a block, a round or a regular bootstrap, and with no neighbour ahead, "
+            << "the listed nodes holding the last block may restart the network if they are more than half of the list ("
+            << keys.size() / 2 + 1 << " of " << keys.size() << ") and the table has at least " << cs::kCommunityMinTable
+            << " keys; [community_bootstrap] enabled=false turns it off";
+    if (keys.size() < cs::kCommunityMinTable) {
+        cswarning() << "COMMUNITY BOOTSTRAP: only " << keys.size() << " valid keys in " << settings.source << ", fewer than "
+                    << cs::kCommunityMinTable << ": a table needs at least " << cs::kCommunityMinTable
+                    << " keys, so with the initial confidants stopped the fallback can never restart the network";
+    }
+}
 
 std::set<cs::PublicKey> Node::communityConfidants() const {
     const auto& keys = cs::ConfigHolder::instance().config()->getCommunityBootstrapSettings().confidants;
@@ -3521,6 +3568,18 @@ Node::MessageActions Node::chooseMessageAction(const cs::RoundNumber rNum, const
 
     // starts next round, otherwise
     if (type == MsgTypes::RoundTable) {
+#ifdef CREDITS_TESTNET
+        // CS_TEST_DROP_ROUNDS (see onRoundLagTick): the same rounds whoever sends them
+        if (const int pct = testDropRoundsPct_.load(); pct > 0 && blockChain_.getLastSeq() >= testDropRoundsFrom_.load() &&
+            ((static_cast<uint64_t>(rNum) * 0x9E3779B97F4A7C15ULL) >> 40) % 100 < static_cast<uint64_t>(pct)) {
+            static thread_local cs::RoundNumber lastDropped = 0;
+            if (lastDropped != rNum) {
+                lastDropped = rNum;
+                testDroppedRounds_.fetch_add(1);
+            }
+            return MessageActions::Drop;
+        }
+#endif
         if (rNum >= round) {
             return MessageActions::Process;
         }
@@ -5259,6 +5318,10 @@ std::string Node::KeyToBase58(cs::PublicKey key) {
 }
 
 void Node::onRoundStart(const cs::RoundTable& roundTable, bool updateRound) {
+    // the rounds the node follows itself, for ROUND LAG (sub-rounds and repeats of a round count once)
+    if (lastStartedRound_.exchange(roundTable.round) != roundTable.round) {
+        roundsStarted_.fetch_add(1, std::memory_order_relaxed);
+    }
     const bool trxIndexReady = blockChain_.isTrxIndexReady();
 
     if (!trxIndexReady) {

@@ -457,6 +457,7 @@ public slots:
     void sendBlockAlarmSignal(cs::Sequence seq);
     void onRoundTimeElapsed();
     // the community bootstrap fallback ([community_bootstrap], off by default): see communitybootstrap.hpp
+    void logCommunityBootstrapSettings() const;
     std::set<cs::PublicKey> communityConfidants() const;
     // progress seen (a round package, a regular bootstrap table): the fallback closes again
     void onCommunityProgress();
@@ -510,6 +511,15 @@ private:
     bool roundLagStatusWritten_ = false;
     bool roundLagConfigured_ = false;  // CS_TEST_ROUNDLAG read (test network builds)
     std::vector<cs::Sequence> testResetAt_;  // CS_TEST_RESET_AT_SEQ, the next last (test network builds)
+    // rounds this node started (onRoundStart, each round once) since the start: the own-chain signal
+    std::atomic<uint64_t> roundsStarted_{0};
+    std::atomic<uint64_t> lastStartedRound_{0};
+    // CS_TEST_DROP_ROUNDS (test network builds only): the round tables of a share of the rounds are
+    // dropped from block testDropRoundsFrom_ on, until the next network reset. Members in every build:
+    // solver and api include this header without CREDITS_TESTNET, Node must have one layout
+    std::atomic<int> testDropRoundsPct_{0};
+    std::atomic<uint64_t> testDropRoundsFrom_{0};
+    std::atomic<uint64_t> testDroppedRounds_{0};
     void onRoundLagTick();
     // FORK HELD with only an upper bound of the fork point: the search for the last common block with
     // the peer of the refused block (read-only; processor thread), for the record forkLocatorFor_;

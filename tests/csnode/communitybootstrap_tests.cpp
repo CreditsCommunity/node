@@ -1,6 +1,13 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#ifdef _WIN32
+#include <process.h>
+#else
+#include <unistd.h>
+#endif
+#include <filesystem>
+#include <fstream>
 #include <set>
 #include <sstream>
 #include <string>
@@ -407,12 +414,46 @@ TEST(CommunityBootstrap, ATableReplayedFromAnotherRoundDoesNotVerify) {
 }
 
 namespace {
-CommunityBootstrapData parse(const std::string& ini) {
+// the folder of config.ini in a test: none unless a test makes one
+const std::string kNoDir = "no-such-dir-for-tests";
+
+CommunityBootstrapData parse(const std::string& ini, const std::string& configDir = kNoDir) {
     std::istringstream in(ini);
     boost::property_tree::ptree tree;
     boost::property_tree::read_ini(in, tree);
-    return Config::parseCommunityBootstrapData(tree);
+    return Config::parseCommunityBootstrapData(tree, configDir);
 }
+
+int processId() {
+#ifdef _WIN32
+    return _getpid();
+#else
+    return getpid();
+#endif
+}
+
+// a folder standing for the one of config.ini, with list files in it, removed with the object; its
+// name holds the process id, so that two test runs at once do not share it
+struct ConfigDir {
+    std::filesystem::path dir;
+    explicit ConfigDir(const char* name = "community_bootstrap_test")
+    : dir(std::filesystem::temp_directory_path() / (std::string(name) + "_" + std::to_string(processId()))) {
+        std::error_code ec;
+        std::filesystem::remove_all(dir, ec);
+        std::filesystem::create_directories(dir);
+    }
+    ~ConfigDir() {
+        std::error_code ec;
+        std::filesystem::remove_all(dir, ec);
+    }
+    std::string path() const {
+        return dir.string();
+    }
+    std::string write(const std::string& text, const char* name = "community_bootstrap.txt") const {
+        std::ofstream(dir / name) << text;
+        return (dir / name).string();
+    }
+};
 
 const char* const kKeyA = "3rUevsW5xfob6qDxWMDFwwTQCq39SYhzstuyfUGSDvF2";
 const char* const kKeyB = "ESWr7ZThCmP2DVNNgrcsCvZZ2rrhDnFRW8oUFEpKpgdD";
@@ -426,11 +467,133 @@ cs::PublicKey decoded(const char* text) {
 }
 }  // namespace
 
-TEST(CommunityBootstrapConfig, OffWithoutTheSection) {
-    const auto c = parse("[params]\nipv6=false\n");
-    EXPECT_EQ(c, CommunityBootstrapData{});
+// an official-style folder: no section and no list file, the fallback stays off
+TEST(CommunityBootstrapConfig, OffWithoutTheSectionAndTheFile) {
+    const ConfigDir dir;
+    const auto c = parse("[params]\nipv6=false\n", dir.path());
     EXPECT_TRUE(c.confidants.empty());
-    EXPECT_EQ(c.stallMinutes, 30u);
+    EXPECT_TRUE(c.enabled);
+    EXPECT_EQ(c.stallMinutes, 20u);
+    EXPECT_EQ(c.source, "no " + (dir.dir / "community_bootstrap.txt").string());
+}
+
+// a community package: no section, the shipped list file next to config.ini arms it with a 20 minute wait
+TEST(CommunityBootstrapConfig, OnFromTheListFileWithoutTheSection) {
+    const ConfigDir dir;
+    const auto file = dir.write(std::string("# community nodes\n") + kKeyA + "  # one\n\n" + kKeyB + "\r\n" + kKeyA + "\nnotakey\n");
+    const auto c = parse("[params]\nipv6=false\n", dir.path());
+    ASSERT_EQ(c.confidants.size(), 2u);
+    EXPECT_EQ(c.confidants[0], decoded(kKeyA));
+    EXPECT_EQ(c.confidants[1], decoded(kKeyB));
+    EXPECT_EQ(c.stallMinutes, 20u);
+    EXPECT_EQ(c.source, file);
+    // a section with only stall_minutes still takes the file
+    const auto d = parse("[community_bootstrap]\nstall_minutes=25\n", dir.path());
+    EXPECT_EQ(d.confidants.size(), 2u);
+    EXPECT_EQ(d.stallMinutes, 25u);
+}
+
+// the list is read from the folder of config.ini only: a file in the working directory, or no known
+// folder, arms nothing
+TEST(CommunityBootstrapConfig, TheListIsNeverReadFromTheWorkingDirectory) {
+    const ConfigDir cwd("community_bootstrap_test_cwd");
+    cwd.write(kKeyA);
+    const ConfigDir dir;
+    // the working directory is restored whatever happens
+    struct CwdGuard {
+        std::filesystem::path before = std::filesystem::current_path();
+        ~CwdGuard() {
+            std::error_code ec;
+            std::filesystem::current_path(before, ec);
+        }
+    } guard;
+    std::filesystem::current_path(cwd.dir);
+    const auto c = parse("[params]\nipv6=false\n", dir.path());
+    const auto d = parse("[params]\nipv6=false\n", "");
+    const auto e = parse("[community_bootstrap]\nconfidants_file=community_bootstrap.txt\n", dir.path());
+    EXPECT_TRUE(c.confidants.empty());
+    EXPECT_TRUE(d.confidants.empty());
+    EXPECT_TRUE(e.confidants.empty());
+}
+
+// a list saved by an editor that writes a byte order mark; a list without one valid key says so
+TEST(CommunityBootstrapConfig, ByteOrderMarkAndNoValidKey) {
+    const ConfigDir dir;
+    const auto file = dir.write(std::string("\xEF\xBB\xBF") + kKeyA + "\n");
+    const auto c = parse("", dir.path());
+    ASSERT_EQ(c.confidants.size(), 1u);
+    EXPECT_EQ(c.confidants[0], decoded(kKeyA));
+    dir.write("# nothing\nnotakey\n");
+    const auto d = parse("", dir.path());
+    EXPECT_TRUE(d.confidants.empty());
+    EXPECT_EQ(d.source, "no valid key in " + file);
+    EXPECT_EQ(parse("[community_bootstrap]\nconfidants=notakey\n", dir.path()).source,
+              "no valid key in [community_bootstrap] confidants= of config.ini");
+}
+
+// the list the packages ship (packaging/mainnet/community_bootstrap.txt): at least kCommunityMinTable
+// valid, distinct node keys, each written once, so that the fallback it arms can restart a network
+TEST(CommunityBootstrapConfig, TheShippedListHasEnoughValidKeys) {
+    const std::filesystem::path dir = std::filesystem::path(CS_SOURCE_DIR) / "packaging" / "mainnet";
+    ASSERT_TRUE(std::filesystem::exists(dir / "community_bootstrap.txt")) << dir;
+    const auto c = parse("", dir.string());
+    EXPECT_GE(c.confidants.size(), cs::kCommunityMinTable) << c.source;
+    // every word that is not a comment is a valid key, and none is repeated
+    std::ifstream in(dir / "community_bootstrap.txt");
+    size_t words = 0;
+    std::string line;
+    while (std::getline(in, line)) {
+        line = line.substr(0, line.find('#'));
+        std::istringstream ws(line);
+        std::string w;
+        while (ws >> w) {
+            std::vector<uint8_t> bytes;
+            EXPECT_TRUE(DecodeBase58(w, bytes) && bytes.size() == cscrypto::kPublicKeySize) << w;
+            ++words;
+        }
+    }
+    EXPECT_EQ(words, c.confidants.size()) << "a key is repeated or invalid";
+}
+
+TEST(CommunityBootstrapConfig, EnabledFalseTurnsItOff) {
+    const ConfigDir dir;
+    dir.write(kKeyA);
+    for (const char* off : {"false", "off", "no", "0", "False"}) {
+        const auto c = parse(std::string("[community_bootstrap]\nenabled=") + off + "\n", dir.path());
+        EXPECT_TRUE(c.confidants.empty()) << off;
+        EXPECT_FALSE(c.enabled) << off;
+    }
+    EXPECT_TRUE(parse(std::string("[community_bootstrap]\nenabled=false\nconfidants=") + kKeyA + "\n").confidants.empty());
+    EXPECT_EQ(parse("[community_bootstrap]\nenabled=true\n", dir.path()).confidants.size(), 1u);
+    // anything else is taken as true
+    EXPECT_EQ(parse("[community_bootstrap]\nenabled=maybe\n", dir.path()).confidants.size(), 1u);
+}
+
+TEST(CommunityBootstrapConfig, TheListOfConfigIniWinsOverTheFile) {
+    const ConfigDir dir;
+    dir.write(kKeyA);
+    const auto c = parse(std::string("[community_bootstrap]\nconfidants=") + kKeyB + "\n", dir.path());
+    ASSERT_EQ(c.confidants.size(), 1u);
+    EXPECT_EQ(c.confidants[0], decoded(kKeyB));
+    // an empty confidants= turns it off, as before
+    EXPECT_TRUE(parse("[community_bootstrap]\nconfidants=\n", dir.path()).confidants.empty());
+    // confidants_file names another file (relative: in the folder of config.ini; or absolute), or none
+    const auto other = dir.write(kKeyB, "other.txt");
+    for (const std::string& name : {std::string("other.txt"), other}) {
+        const auto d = parse("[community_bootstrap]\nconfidants_file=" + name + "\n", dir.path());
+        ASSERT_EQ(d.confidants.size(), 1u) << name;
+        EXPECT_EQ(d.confidants[0], decoded(kKeyB)) << name;
+    }
+    EXPECT_TRUE(parse("[community_bootstrap]\nconfidants_file=\n", dir.path()).confidants.empty());
+}
+
+// the config observer compares the settings: turning it off is a change
+TEST(CommunityBootstrapConfig, EqualityFollowsEverySetting) {
+    const ConfigDir dir;
+    dir.write(kKeyA);
+    EXPECT_EQ(parse("", dir.path()), parse("", dir.path()));
+    EXPECT_NE(parse("", dir.path()), parse("[community_bootstrap]\nenabled=false\n", dir.path()));
+    EXPECT_NE(parse("", dir.path()), parse("[community_bootstrap]\nstall_minutes=11\n", dir.path()));
 }
 
 TEST(CommunityBootstrapConfig, KeysAndStallMinutes) {
@@ -445,9 +608,9 @@ TEST(CommunityBootstrapConfig, BadValuesAreLeftOut) {
     const auto c = parse(std::string("[community_bootstrap]\nconfidants=notakey ") + kKeyB + "\nstall_minutes=0\n");
     ASSERT_EQ(c.confidants.size(), 1u);
     EXPECT_EQ(c.confidants[0], decoded(kKeyB));
-    EXPECT_EQ(c.stallMinutes, 30u);
-    EXPECT_EQ(parse("[community_bootstrap]\nstall_minutes=10081\n").stallMinutes, 30u);
-    EXPECT_EQ(parse("[community_bootstrap]\nstall_minutes=5m\n").stallMinutes, 30u);
+    EXPECT_EQ(c.stallMinutes, 20u);
+    EXPECT_EQ(parse("[community_bootstrap]\nstall_minutes=10081\n").stallMinutes, 20u);
+    EXPECT_EQ(parse("[community_bootstrap]\nstall_minutes=5m\n").stallMinutes, 20u);
     EXPECT_EQ(parse("[community_bootstrap]\nstall_minutes=1\n").stallMinutes, 1u);
     // an empty list keeps it off
     EXPECT_TRUE(parse("[community_bootstrap]\nconfidants=\n").confidants.empty());

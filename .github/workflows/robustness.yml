@@ -302,9 +302,28 @@ jobs:
           - name: net-same-port-behind-nat
             env: NODES=23 TRUSTED_NODES=7 SAMEPORT_NODE=13 SAMEPORT_AT=600 SAMEPORT_WARNINGS=1 RESTART_AT=0
           # one peer claims rounds far ahead for 15 min: the node logs it, but it is no ROUND LAG and
-          # never a network reset (a quorum of neighbours must confirm the lag)
+          # never a network reset (neither a quorum of neighbours nor the node's own chain confirms
+          # the lag); short ROUND LAG settings, so that a lag would be confirmed within the 15 min
           - name: net-inflated-rounds
-            env: INFLATED_ROUNDS_AT=300 INFLATED_ROUNDS_SECONDS=900 RESTART_AT=0
+            env: INFLATED_ROUNDS_AT=300 INFLATED_ROUNDS_SECONDS=900 RESTART_AT=0 CS_TEST_ROUNDLAG=180,5,120,60,600,100 CS_TEST_STAGE_BROADCAST=1
+          # a node that receives only a quarter of the rounds and keeps its head by SYNC, its neighbours'
+          # announcements too stale for a quorum (incident of 2026-11-27): its own chain must confirm
+          # the ROUND LAG, the network reset lifts the fault (as a restart did on mainnet) and the node
+          # must follow the rounds again
+          - name: net-round-lag-partial
+            env: NODES=9 TRUSTED_NODES=7 PARTIAL_NODE=9 PARTIAL_AT=300 PARTIAL_PCT=75 RESTART_AT=0 CS_TEST_ROUNDLAG=180,5,120,60,600,100 CS_TEST_STAGE_BROADCAST=1
+          # the same fault, judged as before the own-chain signal: the node keeps lagging and no ROUND
+          # LAG is confirmed (a reproduction of the blind spot; run it on a build without the signal)
+          - name: net-round-lag-partial-blind
+            env: NODES=9 TRUSTED_NODES=7 PARTIAL_NODE=9 PARTIAL_AT=300 PARTIAL_PCT=75 PARTIAL_EXPECT=lag RESTART_AT=0 CS_TEST_ROUNDLAG=180,5,120,60,600,100 CS_TEST_STAGE_BROADCAST=1
+            manual: true
+          # a healthy network with short ROUND LAG settings and the restart test (a node catching up
+          # after its restart): no ROUND LAG, no network reset on any node
+          - name: net-round-lag-healthy
+            env: ROUND_LAG_NONE=1 CS_TEST_ROUNDLAG=180,5,120,60,600,100 CS_TEST_STAGE_BROADCAST=1
+          # the same with the usual routing (stage messages direct between connected confidants)
+          - name: net-round-lag-healthy-direct
+            env: ROUND_LAG_NONE=1 CS_TEST_ROUNDLAG=180,5,120,60,600,100
           # the network reset of a persistent ROUND LAG (net::Host::Reset) on a live network: n9 resets at
           # blocks 400 and 700 (CS_TEST_RESET_AT_SEQ, test builds only); its neighbours must come back
           # after each reset, and it must keep up and be trusted again for 10 min after the last one
@@ -601,6 +620,33 @@ jobs:
           - name: community-bootstrap-quiet
             env: COMMUNITY_BOOTSTRAP=config COMMUNITY_STALL_MINUTES=1 NET_FAULT=loss NET_FAULT_PCT=15 NET_FAULT_NODES=3,5 TARGET_SEQ=1500
             manual: true
+          # the fallback as the community packages ship it (COMMUNITY_BOOTSTRAP=default): no section in
+          # config.ini, every community key in community_bootstrap.txt, the default stall_minutes (20).
+          # Official nodes stopped for 24 min: the community nodes must restart the network, not
+          # before 20 min, and the official nodes must take the same blocks when they return. In the
+          # full suite (no `only`) whenever it runs with node_alt_ref=official (official: 'only')
+          - name: official-stop-default
+            env: NODES=10 TRUSTED_NODES=5 INITIAL_NODES=1,2,3,4,6 OFFICIAL_STOP_AT=400 OFFICIAL_STOP_MINUTES=24 OFFICIAL_FUND=200000 COMMUNITY_BOOTSTRAP=default RESTART_AT=0 LOAD_SECONDS=3300
+            fixed: true
+            official: 'only'
+          # the same, official nodes running, under packet loss and the restart test: never used (in
+          # the full suite)
+          - name: community-bootstrap-quiet-default
+            env: COMMUNITY_BOOTSTRAP=default NET_FAULT=loss NET_FAULT_PCT=15 NET_FAULT_NODES=3,5 TARGET_SEQ=1500
+          # two nodes cut off from the others for 22 min, longer than the wait: they stall past
+          # stall_minutes and must never restart on their own, and catch up once reconnected. Two nodes
+          # are fewer than the 4 keys a table needs, so this checks the 4-key rule, not the "more than
+          # half of the list" rule (official-partition-default exercises that one)
+          - name: community-bootstrap-quiet-cut
+            env: COMMUNITY_BOOTSTRAP=default NET_FAULT=partition NET_FAULT_NODES=3,5 NET_FAULT_AT=300 NET_FAULT_SECONDS=1320 TARGET_SEQ=4000 RESTART_AT=0
+            manual: true
+          # the community nodes cut off from the RUNNING official nodes for 24 min, longer than the
+          # default wait: the community side restarts after 20 min, the sides find each other again
+          # after the cut, and the community nodes, on the shorter chain, hold the fork (FORK HELD)
+          - name: official-partition-default
+            env: NODES=10 TRUSTED_NODES=5 INITIAL_NODES=1,2,3,4,6 OFFICIAL_PARTITION_AT=400 OFFICIAL_PARTITION_MINUTES=24 OFFICIAL_FUND=200000 COMMUNITY_BOOTSTRAP=default RESTART_AT=0 LOAD_SECONDS=3300 TARGET_SEQ=2000 DEEP_ROLLBACK_EXPECTED=1
+            fixed: true
+            manual: true
           # a pruned node quick-starting from checkpoints that hold the contract states
           - name: contracts-pruned-term-kill
             official: 'no'   # needs a feature of this fork on an even node
@@ -621,7 +667,7 @@ jobs:
     env:
       # the scenarios with a NODE_STORAGE list are laid out for 7 nodes
       # manual scenarios (known failures kept as reproductions) run only when named in `only`
-      SELECTED: ${{ ((inputs.only == '' && matrix.manual != true) || contains(format(',{0},', inputs.only), format(',{0},', matrix.name))) && (matrix.fixed != true || inputs.nodes == '' || inputs.nodes == '7') && (inputs.node_alt_ref != 'official' || matrix.official != 'no') }}
+      SELECTED: ${{ ((inputs.only == '' && matrix.manual != true) || contains(format(',{0},', inputs.only), format(',{0},', matrix.name))) && (matrix.fixed != true || inputs.nodes == '' || inputs.nodes == '7') && (inputs.node_alt_ref != 'official' || matrix.official != 'no') && (inputs.node_alt_ref == 'official' || matrix.official != 'only') }}
     steps:
       - name: Skip unselected scenario
         if: env.SELECTED != 'true'
