@@ -1184,7 +1184,7 @@ sameport_start() {
     sudo ip netns exec csnas sudo -u "#$(id -u)" -g "#$(id -g)" env "PATH=$PATH" "HOME=$HOME" \
         ${CS_TESTNET_GENESIS_KEY:+"CS_TESTNET_GENESIS_KEY=$CS_TESTNET_GENESIS_KEY"} \
         ${CS_TESTNET_STARTER_KEY:+"CS_TESTNET_STARTER_KEY=$CS_TESTNET_STARTER_KEY"} \
-        bash -c "cd '$dir' && ulimit -c unlimited && exec '$BIN' --db-path db --config-file config.ini </dev/null >> stdout.log 2>&1" &
+        bash -c "cd '$dir' && { ulimit -c unlimited 2>/dev/null || true; } && exec '$BIN' --db-path db --config-file config.ini </dev/null >> stdout.log 2>&1" &
     SAMEPORT_PID=$!
 }
 
@@ -2760,11 +2760,14 @@ print(f"SAME PORT: peers that could not dial n{x}: "
       + (", ".join(f"n{i} {c} time(s)" for i, c in sorted(dial_failures.items())) or "none"))
 print("SAME PORT: dials answered by another id: "
       + (", ".join(f"n{i} {c}" for i, c in sorted(answered.items())) or "none"))
+# the harness itself: a second node that never ran tested nothing
+second_ran = any("Last written sequence" in line or "=====" in line for line in lines(f"{work}/n{second}/node.log"))
+print(f"SAME PORT: n{second} ran: {'yes' if second_ran else 'NO (no node.log progress: the harness failed)'}")
 warn_second = warned(second, "answers at this node's address")
 warn_first = warned(x, "is announced at this node's address")
 print(f"SAME PORT: warning on n{second} (another node answers at its address): {'yes' if warn_second else 'no'}; "
       f"on n{x} (another node announced at its address): {'yes' if warn_first else 'no'}")
-ok = (rx["rounds"] * 10 >= median * 9 and len(rx["episodes"]) <= max_lag and rx["slow"] <= max_slow
+ok = (second_ran and rx["rounds"] * 10 >= median * 9 and len(rx["episodes"]) <= max_lag and rx["slow"] <= max_slow
       and closed["timeout"] <= max_timeouts and failed_dials <= max_dial
       and (not warnings or (warn_second and warn_first)))
 print(f"SAME PORT RESULT: n{x} {'kept its peers' if ok else 'did NOT keep its peers'}: {rx['rounds']} rounds against a "
