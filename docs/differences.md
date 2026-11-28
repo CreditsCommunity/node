@@ -607,6 +607,23 @@ consensus rules.
   endpoint, it stays out, as in the official code, until the pinger evicts that entry (three
   unanswered pings), and comes back at its next ping (about 24 s + 180 s at most). Nothing else
   changes on the wire, and there is no new option.
+- **A refused round package leaves no trace.** The official node moves its round to a round
+  package's round as soon as it has parsed it, before it checks the package's signatures, and
+  leaves it there when it refuses the package: a copy not more trusted than the cached one, an older
+  one, or one whose signatures do not verify on a node at the head of the chain. That refused
+  package also stayed in the round package cache (where it could shadow the genuine package of
+  its round: a node at that round with a full-stake package cached drops the others) and could
+  leave the confirmation of its round behind. This node takes the round back to where it was
+  (`round package R-<n> refused (<reason>): round back to R-<m>`), and after a failed signature
+  check also the cache and the confirmation. What a node accepts is unchanged. Two official
+  rules are kept, because a node catching up depends on them: a package with nothing to check it
+  against (the node missed the previous package and lacks its block) still moves the round, and a
+  package whose signatures do not verify is still taken when the node is not at the head; that is
+  the state of every node in steady state (round R, last block R-1) and of a node catching up,
+  whose confirmation of the previous round can be missing or stale. Refusing it there would leave
+  the node at its round, and a node that is not syncing drops packages two or more rounds ahead
+  until its round has lasted 10 s. This node logs such a package (`round package R-<n> taken
+  unverified: ...`) so that it can be told apart.
 - **Smart-contract solver.** Fixed:
   - stale contract locks;
   - executor connections lost between calls;

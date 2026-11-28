@@ -31,6 +31,7 @@
 #include <csnode/itervalidator.hpp>
 #include <csnode/blockvalidator.hpp>
 #include <csnode/roundpackage.hpp>
+#include <csnode/roundpackagecheck.hpp>
 #include <csnode/configholder.hpp>
 #include <csnode/eventreport.hpp>
 #include <csnode/utilitymessage.hpp>
@@ -4713,6 +4714,18 @@ void Node::getRoundTable(const uint8_t* data, const size_t size, const cs::Round
 
     rPackage.setSenderNode(sender);
     bool updateRound = false;
+    // a package refused below must leave no trace: setRound above moved the round to its round
+    // (official), and a refused package must not move it; one refused after the signature check has
+    // also changed the cache and possibly the confirmation of its round, which would refuse or shadow
+    // the genuine package of that round (see roundpackagecheck.hpp)
+    const auto cacheBefore = roundPackageCache_;
+    auto restoreRound = [&conveyer, storedRound, rNum](const char* reason) {
+        if (conveyer.currentRoundNumber() > storedRound) {
+            cslog() << "NODE> round package R-" << WithDelimiters(rNum) << " refused (" << reason << "): round back to R-"
+                    << WithDelimiters(storedRound);
+            conveyer.restoreRound(storedRound);
+        }
+    };
     if (currentRoundPackage_.roundTable().round == 0) {//if normal or trusted  node that got RP has probably received a new RP with not full stake
         if (roundPackageCache_.empty()) {
             roundPackageCache_.push_back(rPackage);
@@ -4732,6 +4745,7 @@ void Node::getRoundTable(const uint8_t* data, const size_t size, const cs::Round
                 }
                 else {
                     csdebug() << "Current Roundpackage of " << rNum << " won't be replaced";
+                    restoreRound("not more trusted than the cached one");
                     return;
                 }
             }
@@ -4741,6 +4755,7 @@ void Node::getRoundTable(const uint8_t* data, const size_t size, const cs::Round
                 }
                 else {
                     csdebug() << "Current RoundPackage of " << rNum << " won't be added to cache";
+                    restoreRound("older than the cached one");
                     return;
                 }
             }
@@ -4793,6 +4808,7 @@ void Node::getRoundTable(const uint8_t* data, const size_t size, const cs::Round
             }
             else {
                 csdebug() << "Current RoundPackage of " << rNum << " can't be added to cache";
+                restoreRound("older than the own one");
                 return;
             }
 
@@ -4804,6 +4820,9 @@ void Node::getRoundTable(const uint8_t* data, const size_t size, const cs::Round
 
     cs::Signatures poolSignatures;
     cs::PublicKeys confidants;
+    // the confirmation of the package's round before "Can't find confirmation" below replaced it
+    std::optional<cs::TrustedConfirmation> confBefore;
+    bool confAdded = false;
     // progress for the community bootstrap fallback: a package whose signatures this node checked
     // and accepted; one taken unchecked (a bootstrap round, the first rounds, a node lagging behind)
     // is not, and the blocks it leads to are progress anyway
@@ -4814,6 +4833,8 @@ void Node::getRoundTable(const uint8_t* data, const size_t size, const cs::Round
             auto conf = confirmationList_.find(rPackage.roundTable().round - 1/*getBlockChain().getLastSeq() + 1*/);
             if (!conf.has_value()) {
                 csdebug() << "Can't find confirmation - leave getRoundPackage()";
+                confBefore = confirmationList_.find(rPackage.roundTable().round);
+                confAdded = true;
                 confirmationList_.add(rPackage.roundTable().round, false, rPackage.roundTable().confidants, rPackage.poolMetaInfo().realTrustedMask, rPackage.trustedSignatures());
                 //return;
             }
@@ -4823,6 +4844,10 @@ void Node::getRoundTable(const uint8_t* data, const size_t size, const cs::Round
             if (confidants.empty()) {
                 csdb::Pool tmp = getBlockChain().loadBlock(rPackage.roundTable().round - 1);
                 if (tmp.confidants().empty()) {
+                    // nothing to check the package against: a node that missed the previous package and
+                    // lacks its block, usually one catching up. Official: the round it moved to and the
+                    // confirmation just added stay, the next package is checked against that confirmation;
+                    // a node behind keeps catching up this way, so it is kept
                     csdebug() << "Can't find public keys - leave getRoundPackage()";
                     return;
                 }
@@ -4832,8 +4857,27 @@ void Node::getRoundTable(const uint8_t* data, const size_t size, const cs::Round
             }
 
             signaturesAccepted = receivingSignatures(rPackage, confidants);
-            if (!signaturesAccepted && storedRound == getBlockChain().getLastSeq()) {
+            const auto lastSeq = getBlockChain().getLastSeq();
+            const auto check = cs::roundPackageCheck(signaturesAccepted, storedRound, lastSeq);
+            if (check == cs::RoundPackageCheck::Refused) {
+                roundPackageCache_ = cacheBefore;
+                if (confAdded) {
+                    if (confBefore.has_value()) {
+                        const auto& c = confBefore.value();
+                        confirmationList_.add(rPackage.roundTable().round, c.bigBang, c.confidants, c.mask, c.signatures);
+                    }
+                    else {
+                        confirmationList_.remove(rPackage.roundTable().round);
+                    }
+                }
+                restoreRound("its signatures do not verify");
                 return;
+            }
+            if (check == cs::RoundPackageCheck::Unverified) {
+                cslog() << "NODE> round package R-" << WithDelimiters(rPackage.roundTable().round)
+                        << " taken unverified: its signatures do not verify against the confidants of R-"
+                        << WithDelimiters(rPackage.roundTable().round - 1) << " (round R-" << WithDelimiters(storedRound)
+                        << ", last block #" << WithDelimiters(lastSeq) << ")";
             }
         }
         else {

@@ -293,6 +293,30 @@ TEST(Conveyer, TestRoundChangeSignal) {
     ASSERT_TRUE(called);
 }
 
+// a refused round package moved the round forward: it goes back, never forward
+TEST(Conveyer, RestoreRoundOnlyGoesBack) {
+    ConveyerTest conveyer{};
+    conveyer.setPrivateKey(generatePrivateKey());
+    conveyer.setRound(0);
+    conveyer.setRound(100);
+
+    size_t signals = 0;
+    cs::Connector::connect(&conveyer.roundChanged, [&](const cs::RoundNumber) {
+        ++signals;
+    });
+
+    conveyer.setRound(110);
+    ASSERT_EQ(conveyer.currentRoundNumber(), 110U);
+    conveyer.restoreRound(100);
+    ASSERT_EQ(conveyer.currentRoundNumber(), 100U);
+    ASSERT_EQ(signals, 2U);
+
+    conveyer.restoreRound(100);
+    conveyer.restoreRound(120);
+    ASSERT_EQ(conveyer.currentRoundNumber(), 100U);
+    ASSERT_EQ(signals, 2U);
+}
+
 TEST(Conveyer, TestExpiredPackets) {
     size_t count = 0;
 
