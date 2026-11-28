@@ -512,7 +512,8 @@ consensus rules.
   read it), answers with its own registration, which the dialler drops, and never takes it. The node
   logs, once every 10 minutes per id, that another node is announced at its address. Every 10 minutes
   (the first time 2 minutes after the start) a node looks up its own id; the endpoint a peer records
-  for it is dialled, and when another id answers there it logs an error telling the operator to give
+  for it is dialled, also at the port the node announces (official peers record the source port of
+  its own connection), and when another id answers there it logs an error telling the operator to give
   the node another port, forwarded to it. Nothing else changes on the wire.
 - **The two sides of a network cut find each other again.** The p2p routing table evicts a peer
   that misses three pings (about 30 s). After a longer cut every node of the other side is evicted,
