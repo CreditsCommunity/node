@@ -42,7 +42,9 @@ lines under the new release.
 
 ## Not released yet
 
-Nothing yet.
+| PR | Change |
+|---|---|
+| #205 | csnode, packaging: the community bootstrap fallback (#188) on in the community packages and the Docker image: the node reads the keys from `community_bootstrap.txt` when `config.ini` sets no `confidants=` (no file: off, so an official folder is unchanged), `[community_bootstrap] enabled=false` turns it off, `stall_minutes` defaults to 20 (was 30), and the start-up log says whether it is armed, with the number of keys and the wait. The packages ship the list of the 6 mainnet nodes that announce the community version (each with at least 500k stake); the set-up asks, Docker copies the image's list at every start and takes `CREDITS_COMMUNITY_BOOTSTRAP=on\|off`. CI: `COMMUNITY_BOOTSTRAP=default` and the `official-stop-default`, `community-bootstrap-quiet-default`, `community-bootstrap-quiet-cut` and `official-partition-default` robustness scenarios |
 
 ## community.20.2 — 2026-11-28
 

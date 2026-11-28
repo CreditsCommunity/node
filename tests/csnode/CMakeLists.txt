@@ -12,6 +12,8 @@ list(APPEND SRCS
 )
 
 add_executable(${TEST_NAME} ${SRCS})
+# the repository, for tests that read files the packages ship (packaging/mainnet)
+target_compile_definitions(${TEST_NAME} PRIVATE CS_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../..")
 
 target_include_directories(${TEST_NAME} PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/../../client/include/client
