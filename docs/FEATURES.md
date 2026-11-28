@@ -6,7 +6,7 @@ consensus with them. This page lists what it adds; each item links the pull requ
 The full list of changes is in [CHANGES.md](CHANGES.md), the operational details in
 [differences.md](differences.md).
 
-Everything listed here is in release 4.2.532-community.20.2 or earlier.
+Everything listed here is in release 4.2.532-community.20.3 or earlier.
 
 ## Storage
 
@@ -182,8 +182,10 @@ Everything listed here is in release 4.2.532-community.20.2 or earlier.
   [#198](https://github.com/CreditsCommunity/node/pull/198)
 - **Round lag safety net.** When several neighbours confirm that the node has been rounds behind for
   10 minutes, it logs `ROUND LAG` and rebuilds its network connections, with backoff and never while
-  FORK HELD. The Docker healthcheck reports unhealthy while the lag lasts.
-  [#198](https://github.com/CreditsCommunity/node/pull/198)
+  FORK HELD. The Docker healthcheck reports unhealthy while the lag lasts. When the neighbours'
+  announcements are too stale to confirm it, the node's own chain does: blocks that keep coming by
+  SYNC while the node starts few rounds.
+  [#198](https://github.com/CreditsCommunity/node/pull/198), [#206](https://github.com/CreditsCommunity/node/pull/206)
 - **The sides of a network partition find each other again.** A node remembers the peers it lost
   in a cut after they had answered it and pings them again with backoff, contacts the boot nodes
   missing from its routing table every 10 minutes, and asks routing-table peers that are not yet
@@ -191,6 +193,13 @@ Everything listed here is in release 4.2.532-community.20.2 or earlier.
   after the cut is lifted; the official nodes follow the longer chain, and a community node on the
   shorter side holds the fork until its operator decides.
   [#200](https://github.com/CreditsCommunity/node/pull/200)
+- **Two nodes behind one public IP.** When a second node behind the same NAT announces the same
+  port, the connections its peers open for it reach the first node, which used to take them and lose
+  its own connections to the official nodes. A node now refuses a connection meant for another node,
+  logs that another node is announced at its address, and every 10 minutes checks who answers at the
+  address its peers record for it; the misconfigured node logs an error. Give each node its own
+  public port.
+  [#207](https://github.com/CreditsCommunity/node/pull/207)
 
 ## Diagnostics
 
