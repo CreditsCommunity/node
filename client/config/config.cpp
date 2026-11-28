@@ -1439,7 +1439,8 @@ CommunityBootstrapData Config::parseCommunityBootstrapData(const boost::property
     // the list of config.ini wins; an empty one turns the fallback off
     if (data.count("confidants")) {
         addCommunityKeys(data.get<std::string>("confidants"), "confidants", result.confidants);
-        result.source = "[community_bootstrap] confidants= of config.ini";
+        result.source = result.confidants.empty() ? "no valid key in [community_bootstrap] confidants= of config.ini"
+                                                  : "[community_bootstrap] confidants= of config.ini";
         return result;
     }
     const std::string name = data.count("confidants_file") ? data.get<std::string>("confidants_file") : std::string(kCommunityBootstrapFile);
@@ -1462,16 +1463,21 @@ CommunityBootstrapData Config::parseCommunityBootstrapData(const boost::property
         result.source = "no " + file;
         return result;
     }
-    // one or more keys per line; # starts a comment
+    // one or more keys per line; # starts a comment; a UTF-8 byte order mark at the start is skipped
     std::string line;
+    bool first = true;
     while (std::getline(in, line)) {
+        if (first && line.rfind("\xEF\xBB\xBF", 0) == 0) {
+            line.erase(0, 3);
+        }
+        first = false;
         const auto hash = line.find('#');
         if (hash != std::string::npos) {
             line.erase(hash);
         }
         addCommunityKeys(line, file, result.confidants);
     }
-    result.source = file;
+    result.source = result.confidants.empty() ? "no valid key in " + file : file;
     return result;
 }
 

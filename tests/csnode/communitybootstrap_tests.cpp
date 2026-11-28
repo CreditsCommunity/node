@@ -1,6 +1,11 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#ifdef _WIN32
+#include <process.h>
+#else
+#include <unistd.h>
+#endif
 #include <filesystem>
 #include <fstream>
 #include <set>
@@ -419,11 +424,20 @@ CommunityBootstrapData parse(const std::string& ini, const std::string& configDi
     return Config::parseCommunityBootstrapData(tree, configDir);
 }
 
-// a folder standing for the one of config.ini, with list files in it, removed with the object
+int processId() {
+#ifdef _WIN32
+    return _getpid();
+#else
+    return getpid();
+#endif
+}
+
+// a folder standing for the one of config.ini, with list files in it, removed with the object; its
+// name holds the process id, so that two test runs at once do not share it
 struct ConfigDir {
     std::filesystem::path dir;
     explicit ConfigDir(const char* name = "community_bootstrap_test")
-    : dir(std::filesystem::temp_directory_path() / name) {
+    : dir(std::filesystem::temp_directory_path() / (std::string(name) + "_" + std::to_string(processId()))) {
         std::error_code ec;
         std::filesystem::remove_all(dir, ec);
         std::filesystem::create_directories(dir);
@@ -485,15 +499,60 @@ TEST(CommunityBootstrapConfig, TheListIsNeverReadFromTheWorkingDirectory) {
     const ConfigDir cwd("community_bootstrap_test_cwd");
     cwd.write(kKeyA);
     const ConfigDir dir;
-    const auto before = std::filesystem::current_path();
+    // the working directory is restored whatever happens
+    struct CwdGuard {
+        std::filesystem::path before = std::filesystem::current_path();
+        ~CwdGuard() {
+            std::error_code ec;
+            std::filesystem::current_path(before, ec);
+        }
+    } guard;
     std::filesystem::current_path(cwd.dir);
     const auto c = parse("[params]\nipv6=false\n", dir.path());
     const auto d = parse("[params]\nipv6=false\n", "");
     const auto e = parse("[community_bootstrap]\nconfidants_file=community_bootstrap.txt\n", dir.path());
-    std::filesystem::current_path(before);
     EXPECT_TRUE(c.confidants.empty());
     EXPECT_TRUE(d.confidants.empty());
     EXPECT_TRUE(e.confidants.empty());
+}
+
+// a list saved by an editor that writes a byte order mark; a list without one valid key says so
+TEST(CommunityBootstrapConfig, ByteOrderMarkAndNoValidKey) {
+    const ConfigDir dir;
+    const auto file = dir.write(std::string("\xEF\xBB\xBF") + kKeyA + "\n");
+    const auto c = parse("", dir.path());
+    ASSERT_EQ(c.confidants.size(), 1u);
+    EXPECT_EQ(c.confidants[0], decoded(kKeyA));
+    dir.write("# nothing\nnotakey\n");
+    const auto d = parse("", dir.path());
+    EXPECT_TRUE(d.confidants.empty());
+    EXPECT_EQ(d.source, "no valid key in " + file);
+    EXPECT_EQ(parse("[community_bootstrap]\nconfidants=notakey\n", dir.path()).source,
+              "no valid key in [community_bootstrap] confidants= of config.ini");
+}
+
+// the list the packages ship (packaging/mainnet/community_bootstrap.txt): at least kCommunityMinTable
+// valid, distinct node keys, each written once, so that the fallback it arms can restart a network
+TEST(CommunityBootstrapConfig, TheShippedListHasEnoughValidKeys) {
+    const std::filesystem::path dir = std::filesystem::path(CS_SOURCE_DIR) / "packaging" / "mainnet";
+    ASSERT_TRUE(std::filesystem::exists(dir / "community_bootstrap.txt")) << dir;
+    const auto c = parse("", dir.string());
+    EXPECT_GE(c.confidants.size(), cs::kCommunityMinTable) << c.source;
+    // every word that is not a comment is a valid key, and none is repeated
+    std::ifstream in(dir / "community_bootstrap.txt");
+    size_t words = 0;
+    std::string line;
+    while (std::getline(in, line)) {
+        line = line.substr(0, line.find('#'));
+        std::istringstream ws(line);
+        std::string w;
+        while (ws >> w) {
+            std::vector<uint8_t> bytes;
+            EXPECT_TRUE(DecodeBase58(w, bytes) && bytes.size() == cscrypto::kPublicKeySize) << w;
+            ++words;
+        }
+    }
+    EXPECT_EQ(words, c.confidants.size()) << "a key is repeated or invalid";
 }
 
 TEST(CommunityBootstrapConfig, EnabledFalseTurnsItOff) {

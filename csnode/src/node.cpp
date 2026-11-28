@@ -1557,7 +1557,14 @@ void Node::logCommunityBootstrapSettings() const {
     cslog() << "COMMUNITY BOOTSTRAP: fallback armed, " << keys.size() << " keys from " << settings.source
             << (listed ? " (this node is listed)" : "") << ", wait " << settings.stallMinutes
             << " min: after that long without a block, a round or a regular bootstrap, and with no neighbour ahead, "
-            << keys.size() / 2 + 1 << " or more of the listed nodes may restart the network; [community_bootstrap] enabled=false turns it off";
+            << "the listed nodes holding the last block may restart the network if they are more than half of the list ("
+            << keys.size() / 2 + 1 << " of " << keys.size() << ") and the table has at least " << cs::kCommunityMinTable
+            << " keys; [community_bootstrap] enabled=false turns it off";
+    if (keys.size() < cs::kCommunityMinTable) {
+        cswarning() << "COMMUNITY BOOTSTRAP: only " << keys.size() << " valid keys in " << settings.source << ", fewer than "
+                    << cs::kCommunityMinTable << ": a table needs at least " << cs::kCommunityMinTable
+                    << " keys, so with the initial confidants stopped the fallback can never restart the network";
+    }
 }
 
 std::set<cs::PublicKey> Node::communityConfidants() const {
