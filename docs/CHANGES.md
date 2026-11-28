@@ -42,7 +42,9 @@ lines under the new release.
 
 ## Not released yet
 
-Nothing yet.
+| PR | Change |
+|---|---|
+| #209 | ci: testnet: with the community bootstrap fallback on and no official node stopped, the fallback may start a network whose regular start never succeeded (49 mixed nodes: the late official confidants are neighbours of almost no one; it started after 20 minutes and every node, official ones included, followed, run 46193360916); a node that acts after it stored a block still fails the run. The `FAIL` lines of the community bootstrap checks were lost to `pipefail` (exit 2 with no message). No node change |
 
 ## community.20.3 — 2026-11-28
 
