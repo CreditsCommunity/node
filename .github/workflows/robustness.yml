@@ -295,6 +295,12 @@ jobs:
           # the same, and the provider hands out a new public address: the old one stays dead
           - name: net-outage-new-address
             env: NODES=23 TRUSTED_NODES=7 OUTAGE_NODE=13 OUTAGE_NAT=1 OUTAGE_NEW_ADDRESS=1 OUTAGE_AT=600 OUTAGE_SECONDS=150 OUTAGE_BLIP_AFTER=300 RESTART_AT=0
+          # two nodes behind one NAT announce the same p2p port, forwarded to the first (n13) only; the
+          # second starts at block 600 and its peers' dials reach n13 (incident of 2026-11-27): n13 must
+          # keep its connections, its rounds and its trusted seats for 20 min, and both nodes must log
+          # what is wrong (the second one runs this build)
+          - name: net-same-port-behind-nat
+            env: NODES=23 TRUSTED_NODES=7 SAMEPORT_NODE=13 SAMEPORT_AT=600 SAMEPORT_WARNINGS=1 RESTART_AT=0
           # one peer claims rounds far ahead for 15 min: the node logs it, but it is no ROUND LAG and
           # never a network reset (neither a quorum of neighbours nor the node's own chain confirms
           # the lag); short ROUND LAG settings, so that a lag would be confirmed within the 15 min
