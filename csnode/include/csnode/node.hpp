@@ -27,6 +27,7 @@
 #include <csnode/compressor.hpp>
 #include <csnode/peerstatus.hpp>
 #include <csnode/roundlag.hpp>
+#include <csnode/roundpackagecheck.hpp>
 #include <csnode/forklocator.hpp>
 
 #include <lib/system/timer.hpp>
@@ -520,6 +521,12 @@ private:
     std::atomic<int> testDropRoundsPct_{0};
     std::atomic<uint64_t> testDropRoundsFrom_{0};
     std::atomic<uint64_t> testDroppedRounds_{0};
+    // CS_TEST_BAD_ROUND_SIGS (test network builds only): the round packages of a share of the rounds fail
+    // the signature check from block testBadSigsFrom_ on (members in every build, as above)
+    std::atomic<int> testBadSigsPct_{0};
+    std::atomic<uint64_t> testBadSigsFrom_{0};
+    // the refused round packages logged (once per round and reason)
+    cs::RefusalLog refusalLog_;
     void onRoundLagTick();
     // FORK HELD with only an upper bound of the fork point: the search for the last common block with
     // the peer of the refused block (read-only; processor thread), for the record forkLocatorFor_;
