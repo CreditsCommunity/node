@@ -239,7 +239,7 @@ have about 500,000), checked against recent trusted seats. A listed node whose s
 no longer signs is dropped. Known at the first list: the delegation of `6ZW39KmR` ends on
 2026-12-29 and `KjLas6H5` rarely signs a round.
 
-Until the community packages ship the file (release 4.2.532-community.20 and before), the option
+Until the community packages ship the file (release 4.2.532-community.20.2 and before), the option
 was off unless `confidants` listed keys, and `stall_minutes` defaulted to 30: a `config.ini` that
 set `confidants=` without `stall_minutes` now waits 10 minutes.
 
