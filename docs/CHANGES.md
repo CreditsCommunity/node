@@ -42,7 +42,9 @@ lines under the new release.
 
 ## Not released yet
 
-Nothing yet.
+| PR | Change |
+|---|---|
+| #206 | csnode: the ROUND LAG safety net also confirms a lag by the node's own chain. On 2026-11-27 a mainnet node received a quarter of the rounds and kept its head by SYNC for 17 hours; its neighbours' announcements were too stale for the quorum of #198 (0-3 of 16 ahead), so it never reset. Now, with at least 5 lag episodes, the lag also counts when over the last 10 minutes the chain advanced (60+ blocks), the node stayed within 100 blocks of its round (no catch-up from far behind), more than half of its blocks came by SYNC and it started a round for fewer than half. Round numbers in headers still confirm nothing by themselves; limits (backoff, 2 an hour, no reset while FORK HELD) unchanged; the log and `round-lag.json` name the signal. CI: `net-round-lag-partial` (test-build hook `CS_TEST_DROP_ROUNDS`), `net-round-lag-healthy`, `net-inflated-rounds` with short settings. No consensus change, no new option |
 
 ## community.20.2 — 2026-11-28
 
