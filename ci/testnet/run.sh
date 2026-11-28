@@ -276,6 +276,21 @@
 #        network once more, for OUTAGE_BLIP_SECONDS (default 15): its connections time out, but it is
 #        too short for the peers to drop it from their routing tables, as on a flaky home line. The
 #        report then counts from 60 s after the blip, and the run lasts REJOIN_MINUTES after it
+#        SAMEPORT_NODE (default 0 = off, Linux): that node sits behind a NAT with its p2p port forwarded
+#        to it, as OUTAGE_NAT (private address 127.0.0.1, public address 127.0.<i>.1). At sequence
+#        SAMEPORT_AT (default 600) a second node, n<NODES+1>, starts behind the same NAT (a network
+#        namespace, private address 10.232.0.3, everything it sends leaves from the public address) and
+#        announces the same p2p port, which is not forwarded to it: the incident of 2026-11-27, two nodes
+#        on one NAS with the same port. Its peers record it at the public address and their dials reach
+#        the first node. The run lasts SAMEPORT_MINUTES (default 20) after the start of the second node
+#        and reports, from then on, for every node the rounds, lag episodes, slow rounds and trusted
+#        share, and for the first node its connections closed by timeout in the first 60 s, the peers'
+#        failed dials to it and the dials answered by another id. The first node fails the run when it
+#        has fewer than 90 % of the median rounds, more than REJOIN_MAX_LAG lag episodes or
+#        REJOIN_MAX_SLOW slow rounds, more than SAMEPORT_MAX_TIMEOUTS (default 3) connections closed by
+#        timeout in those 60 s, or when its peers failed to dial it more than REJOIN_MAX_DIAL_FAILURES
+#        times. SAMEPORT_WARNINGS=1: the second node must log that another node answers at its
+#        address, and the first one that another node is announced at its address
 #        RESET_NODE (default 0 = off): that node resets its network sessions (net::Host::Reset, what a
 #        persistent ROUND LAG does) at each block of RESET_AT_SEQ (default 400,700; test network builds
 #        read CS_TEST_RESET_AT_SEQ). After each reset its neighbours must come back, and from 60 s after
@@ -441,6 +456,11 @@ REJOIN_MAX_LAG=${REJOIN_MAX_LAG:-5}
 REJOIN_MAX_GRAY=${REJOIN_MAX_GRAY:-2}
 REJOIN_MAX_SLOW=${REJOIN_MAX_SLOW:-10}
 REJOIN_MAX_DIAL_FAILURES=${REJOIN_MAX_DIAL_FAILURES:-3}
+SAMEPORT_NODE=${SAMEPORT_NODE:-0}
+SAMEPORT_AT=${SAMEPORT_AT:-600}
+SAMEPORT_MINUTES=${SAMEPORT_MINUTES:-20}
+SAMEPORT_MAX_TIMEOUTS=${SAMEPORT_MAX_TIMEOUTS:-3}
+SAMEPORT_WARNINGS=${SAMEPORT_WARNINGS:-0}
 RESET_NODE=${RESET_NODE:-0}
 RESET_AT_SEQ=${RESET_AT_SEQ:-400,700}
 RESET_CHECK_MINUTES=${RESET_CHECK_MINUTES:-10}
@@ -507,7 +527,7 @@ NODE_NETS=${NODE_NETS:-$([ "$JOIN_FETCH" = p2p ] && [ "$JOIN_SOURCES" != keys ] 
 node_ip() { if [ "$NODE_NETS" = 1 ]; then echo "127.0.$1.1"; else echo 127.0.0.1; fi; }
 # the address the other nodes reach node i at: its own, but the public address of a node behind the
 # outage NAT (its own, node_ip, is then its private address)
-pub_ip() { if [ "$OUTAGE_NAT" = 1 ] && [ "$1" -eq "$OUTAGE_NODE" ]; then echo "127.0.$1.1"; else node_ip "$1"; fi; }
+pub_ip() { if { [ "$OUTAGE_NAT" = 1 ] && [ "$1" -eq "$OUTAGE_NODE" ]; } || [ "$1" -eq "$SAMEPORT_NODE" ]; then echo "127.0.$1.1"; else node_ip "$1"; fi; }
 STORAGE_SWITCH_AT=${STORAGE_SWITCH_AT:-0}
 STORAGE_SWITCH_NODE=${STORAGE_SWITCH_NODE:-6}
 # the node switched from full to pruned at the same time: n5, with the default n6 only
@@ -626,6 +646,7 @@ if [ "$OS_KIND" != linux ]; then
     [ "$DISK_FULL_NODE" -eq 0 ] || not_here "DISK_FULL_NODE (tmpfs)"
     [ "$NODE_NETS" != 1 ] || not_here "NODE_NETS=1 (iptables SNAT, JOIN_FETCH=p2p without JOIN_SOURCES=keys)"
     [ "$OUTAGE_NODE" -eq 0 ] || not_here "OUTAGE_NODE (iptables, cgroups)"
+    [ "$SAMEPORT_NODE" -eq 0 ] || not_here "SAMEPORT_NODE (iptables, cgroups, network namespaces)"
     if [ "$SAMPLE_SECONDS" -gt 0 ]; then
         echo "sampler: off on $OS_KIND (sampler.py reads /proc)"
         SAMPLE_SECONDS=0
@@ -995,7 +1016,7 @@ start_node() {
     # in when it opened it, and the node opens its UDP socket within milliseconds ($BASHPID read before
     # the pipe: on its left side it is the pid of that side's own subshell)
     local early_cg=""
-    if [ "$i" -eq "$OUTAGE_NODE" ]; then
+    if [ "$i" -eq "$OUTAGE_NODE" ] || [ "$i" -eq "$SAMEPORT_NODE" ]; then
         early_cg="/sys/fs/cgroup/cstest-$i"
         sudo mkdir -p "$early_cg"
     fi
@@ -1087,8 +1108,9 @@ net_fault_stats() {
 # address; what others start towards it keeps the address they used (conntrack), as through a NAT
 # with its p2p port forwarded
 outage_nat_on() {
-    sudo iptables -t nat -A POSTROUTING -o lo -m cgroup --path "cstest-$OUTAGE_NODE" -j SNAT --to-source "$1" \
-        || { echo "FAIL: cannot give n$OUTAGE_NODE the public address $1 (no cgroup match in the nat table)"; exit 1; }
+    local n=${2:-$OUTAGE_NODE}
+    sudo iptables -t nat -A POSTROUTING -o lo -m cgroup --path "cstest-$n" -j SNAT --to-source "$1" \
+        || { echo "FAIL: cannot give n$n the public address $1 (no cgroup match in the nat table)"; exit 1; }
 }
 outage_nat_off() {
     sudo iptables -t nat -F POSTROUTING 2>/dev/null || true
@@ -1134,6 +1156,74 @@ outage_new_address_off() {
     sudo iptables -F CSOLDADDR 2>/dev/null || true
     sudo iptables -X CSOLDADDR 2>/dev/null || true
 }
+# SAMEPORT_NODE: the second node behind the NAT lives in the network namespace csnas (10.232.0.3,
+# router 10.232.0.1 on the host). In the namespace, the p2p ports of 127.x are the host's; on the host,
+# what it sends arrives at 127.0.0.1 from the public address 127.0.<i>.1 (another source port when the
+# first node already uses its own for the same peer, as a NAT does), and the answers find their way
+# back through conntrack. The public address with the p2p port reaches the first node only
+SAMEPORT_DIR=""
+SAMEPORT_PID=""
+sameport_ns_on() {
+    local pub=$1
+    sudo ip netns add csnas
+    sudo ip link add csnas0 type veth peer name csnas1
+    sudo ip link set csnas1 netns csnas
+    sudo ip addr add 10.232.0.1/24 dev csnas0
+    sudo ip link set csnas0 up
+    sudo ip netns exec csnas ip addr add 10.232.0.3/24 dev csnas1
+    sudo ip netns exec csnas ip link set csnas1 up
+    sudo ip netns exec csnas ip link set lo up
+    sudo ip netns exec csnas ip route add default via 10.232.0.1
+    sudo sysctl -qw net.ipv4.conf.all.route_localnet=1 net.ipv4.conf.csnas0.route_localnet=1
+    sudo ip netns exec csnas sysctl -qw net.ipv4.conf.all.route_localnet=1 net.ipv4.conf.csnas1.route_localnet=1
+    local proto
+    for proto in tcp udp; do
+        sudo ip netns exec csnas iptables -t nat -A OUTPUT -d 127.0.0.0/8 -p $proto --dport $BASE_PORT:$((BASE_PORT + 99)) \
+            -j DNAT --to-destination 10.232.0.1
+    done
+    sudo ip netns exec csnas iptables -t nat -A POSTROUTING -o csnas1 -j SNAT --to-source 10.232.0.3
+    sudo iptables -t nat -A PREROUTING -i csnas0 -d 10.232.0.1 -j DNAT --to-destination 127.0.0.1
+    sudo iptables -t nat -A INPUT -s 10.232.0.3 -j SNAT --to-source "$pub"
+}
+sameport_ns_off() {
+    if [ -n "$SAMEPORT_PID" ]; then
+        sudo ip netns pids csnas 2>/dev/null | xargs -r sudo kill -TERM 2>/dev/null || true
+        for _ in $(seq 1 30); do [ -z "$(sudo ip netns pids csnas 2>/dev/null)" ] && break; sleep 1; done
+        sudo ip netns pids csnas 2>/dev/null | xargs -r sudo kill -KILL 2>/dev/null || true
+    fi
+    sudo iptables -t nat -D PREROUTING -i csnas0 -d 10.232.0.1 -j DNAT --to-destination 127.0.0.1 2>/dev/null || true
+    sudo iptables -t nat -D INPUT -s 10.232.0.3 -j SNAT --to-source "127.0.$SAMEPORT_NODE.1" 2>/dev/null || true
+    sudo ip link del csnas0 2>/dev/null || true
+    sudo ip netns del csnas 2>/dev/null || true
+}
+# its directory, key and configuration: the first node's, with its own key, private address and the
+# first node in its hosts (at the public address)
+sameport_prepare() {
+    local a=$SAMEPORT_NODE dir
+    dir="$WORK/n$((NODES + 1))"
+    SAMEPORT_DIR=$dir
+    mkdir -p "$dir"
+    SAMEPORT_KEY=$(python3 - "$dir" <<'PY2'
+import os, sys, base58, nacl.signing
+key = nacl.signing.SigningKey.generate()
+public = bytes(key.verify_key)
+open(os.path.join(sys.argv[1], "NodePublic.txt"), "w").write(base58.b58encode(public).decode())
+open(os.path.join(sys.argv[1], "NodePrivate.txt"), "w").write(base58.b58encode(bytes(key) + public).decode())
+print(base58.b58encode(public).decode())
+PY2
+)
+    cp "$WORK/n$a/trusted.txt" "$dir/trusted.txt"
+    { cat "$WORK/n$a/hosts.txt"; echo "$(pub_ip "$a"):$((BASE_PORT + a)) ${KEYS[$((a - 1))]}"; } > "$dir/hosts.txt"
+    sed -E 's/^ip=.*/ip=10.232.0.3/' "$WORK/n$a/config.ini" > "$dir/config.ini"
+}
+sameport_start() {
+    local dir=$SAMEPORT_DIR
+    sudo ip netns exec csnas sudo -u "#$(id -u)" -g "#$(id -g)" env "PATH=$PATH" "HOME=$HOME" \
+        ${CS_TESTNET_GENESIS_KEY:+"CS_TESTNET_GENESIS_KEY=$CS_TESTNET_GENESIS_KEY"} \
+        ${CS_TESTNET_STARTER_KEY:+"CS_TESTNET_STARTER_KEY=$CS_TESTNET_STARTER_KEY"} \
+        bash -c "cd '$dir' && { ulimit -c unlimited 2>/dev/null || true; } && exec '$BIN' --db-path db --config-file config.ini </dev/null >> stdout.log 2>&1" &
+    SAMEPORT_PID=$!
+}
 
 stop_all() {
     # the sampler's last sample still sees the nodes running
@@ -1166,6 +1256,7 @@ stop_all() {
     [ "$OFFICIAL_PARTITION_AT" -eq 0 ] && [ "$SPLIT_AT" -eq 0 ] || partition_off
     [ "$NODE_NETS" != 1 ] || node_nets_off
     if [ "$OUTAGE_NODE" -gt 0 ]; then outage_off; outage_new_address_off; [ "$OUTAGE_NAT" != 1 ] || outage_nat_off; fi
+    if [ "$SAMEPORT_NODE" -gt 0 ]; then sameport_ns_off; outage_nat_off; fi
     [ -z "${GARBAGE_PID:-}" ] || kill "$GARBAGE_PID" 2>/dev/null || true
     [ -z "${INFLATED_PID:-}" ] || kill "$INFLATED_PID" 2>/dev/null || true
     [ ! -f "$WORK/resources-summary.txt" ] || cat "$WORK/resources-summary.txt"
@@ -1258,6 +1349,19 @@ if [ "$OUTAGE_NODE" -gt 0 ]; then
         echo "outage: n$OUTAGE_NODE behind a NAT: private address $(node_ip "$OUTAGE_NODE"), public address 127.0.$OUTAGE_NODE.1"
     fi
 fi
+if [ "$SAMEPORT_NODE" -gt 0 ]; then
+    [ "$SAMEPORT_NODE" -le "$NODES" ] || { echo "FAIL: SAMEPORT_NODE=$SAMEPORT_NODE is not a node of this network"; exit 1; }
+    [ "$NODE_NETS" != 1 ] && [ "$OUTAGE_NODE" -eq 0 ] && [ "$JOIN_NODE" -eq 0 ] \
+        || { echo "FAIL: SAMEPORT_NODE runs without NODE_NETS=1, OUTAGE_NODE and a joining node"; exit 1; }
+    ! alt_node "$SAMEPORT_NODE" || { echo "FAIL: SAMEPORT_NODE=$SAMEPORT_NODE runs BIN_ALT: take an odd node"; exit 1; }
+    sudo mkdir -p "/sys/fs/cgroup/cstest-$SAMEPORT_NODE"
+    outage_nat_on "127.0.$SAMEPORT_NODE.1" "$SAMEPORT_NODE"
+    sameport_ns_on "127.0.$SAMEPORT_NODE.1"
+    sameport_prepare
+    echo "same port: n$SAMEPORT_NODE behind a NAT (private address $(node_ip "$SAMEPORT_NODE"), public address" \
+        "127.0.$SAMEPORT_NODE.1, port $((BASE_PORT + SAMEPORT_NODE)) forwarded to it); n$((NODES + 1)) ($SAMEPORT_KEY) starts" \
+        "behind the same NAT at sequence $SAMEPORT_AT with the same port, not forwarded"
+fi
 for i in $(seq 1 "$NODES"); do start_node "$i"; done
 echo "started $NODES nodes in $WORK"
 SAMPLER_PID=
@@ -1295,6 +1399,8 @@ inflated_from=""          # node.log time when inflated_rounds.py started
 reset_seen=0              # RESET_NODE: when it had stored the last block of RESET_AT_SEQ (epoch s)
 partial_from=0            # PARTIAL_NODE: when it passed PARTIAL_AT (epoch s)
 partial_lifted=0          # PARTIAL_NODE: when its network reset lifted the fault (epoch s)
+sameport_at=0             # SAMEPORT_NODE: when the second node started (epoch s), 0 before
+sameport_stamp=""
 reset_seen_stamp=""
 snapshot_done=0
 storage_switched=0
@@ -1983,6 +2089,12 @@ while :; do
         blip_end=$(date +%s)
         outage_end_stamp=$(date '+%F %T')
     fi
+    if [ "$SAMEPORT_NODE" -gt 0 ] && [ "$sameport_at" -eq 0 ] && [ "$min" -ge "$SAMEPORT_AT" ]; then
+        sameport_stamp=$(date '+%F %T')
+        sameport_start
+        sameport_at=$(date +%s)
+        echo "same port: n$((NODES + 1)) starts behind the NAT of n$SAMEPORT_NODE at sequence $min, announcing port $((BASE_PORT + SAMEPORT_NODE))"
+    fi
     if [ "$RESET_NODE" -gt 0 ] && [ "$reset_seen" -eq 0 ] && [ "$(seq_of "$RESET_NODE")" -ge "$RESET_LAST_SEQ" ] 2>/dev/null; then
         reset_seen=$(date +%s)
         reset_seen_stamp=$(date '+%F %T')
@@ -2522,7 +2634,8 @@ PY
         && { [ "$RESET_NODE" -eq 0 ] || { [ "$reset_seen" -gt 0 ] && [ "$(date +%s)" -ge $((reset_seen + RESET_CHECK_MINUTES * 60)) ]; }; } \
         && { [ "$PARTIAL_NODE" -eq 0 ] \
              || { [ "$PARTIAL_EXPECT" = reset ] && [ "$partial_lifted" -gt 0 ] && [ "$(date +%s)" -ge $((partial_lifted + 60 + PARTIAL_CHECK_MINUTES * 60 + 10)) ]; } \
-             || { [ "$PARTIAL_EXPECT" != reset ] && [ "$partial_from" -gt 0 ] && [ "$(date +%s)" -ge $((partial_from + PARTIAL_LAG_MINUTES * 60)) ]; }; }; then break; fi
+             || { [ "$PARTIAL_EXPECT" != reset ] && [ "$partial_from" -gt 0 ] && [ "$(date +%s)" -ge $((partial_from + PARTIAL_LAG_MINUTES * 60)) ]; }; } \
+        && { [ "$SAMEPORT_NODE" -eq 0 ] || { [ "$sameport_at" -gt 0 ] && [ "$(date +%s)" -ge $((sameport_at + SAMEPORT_MINUTES * 60)) ]; }; }; then break; fi
     if [ "$(date +%s)" -ge "$deadline" ]; then
         [ "$OFFICIAL_PARTITION_AT" -eq 0 ] || reorg_report
         [ -z "$rediscovery_fail" ] || echo "REDISCOVERY: $rediscovery_fail"
@@ -2613,6 +2726,117 @@ print(f"REJOIN RESULT: n{x} {'recovered' if ok else 'did NOT recover'}: {len(rx[
 sys.exit(0 if ok else 1)
 PY
     [ "$rejoin_status" -eq 0 ] || { echo "FAIL: n$OUTAGE_NODE did not recover from the outage by itself"; exit 1; }
+fi
+
+# SAMEPORT_NODE: did the node behind the NAT keep its peers once a second node announced its address?
+if [ "$SAMEPORT_NODE" -gt 0 ]; then
+    sameport_status=0
+    python3 - "$WORK" "$NODES" "$SAMEPORT_NODE" "$sameport_stamp" "$REJOIN_MAX_LAG" "$REJOIN_MAX_SLOW" \
+        "${KEYS[$((SAMEPORT_NODE - 1))]}" "$SAMEPORT_KEY" "$REJOIN_MAX_DIAL_FAILURES" "$SAMEPORT_MAX_TIMEOUTS" \
+        "$SAMEPORT_WARNINGS" <<'PY' || sameport_status=$?
+import datetime, re, sys
+work, nodes, x, since = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), sys.argv[4]
+max_lag, max_slow, key, key2 = int(sys.argv[5]), int(sys.argv[6]), sys.argv[7], sys.argv[8]
+max_dial, max_timeouts, warnings = int(sys.argv[9]), int(sys.argv[10]), sys.argv[11] == "1"
+until = (datetime.datetime.strptime(since, "%Y-%m-%d %H:%M:%S") + datetime.timedelta(seconds=60)).strftime("%Y-%m-%d %H:%M:%S")
+second = nodes + 1
+
+
+def lines(path):
+    try:
+        with open(path, errors="replace") as f:
+            yield from f
+    except OSError:
+        return
+
+
+# p2p debug.log lines start with "2026-11-27 19:13:30,810 DEBUG ...", node.log lines with "[2026-11-27 19:13:30..."
+dial_failures, answered = {}, {}
+for i in range(1, nodes + 2):
+    for line in lines(f"{work}/n{i}/debug.log"):
+        if line[:19] < since:
+            continue
+        if i != x and key in line and "Cannot connect to remote node" in line:
+            dial_failures[i] = dial_failures.get(i, 0) + 1
+        if " answered by " in line:
+            answered[i] = answered.get(i, 0) + 1
+# the first node's connections closed in the first minute after the start of the second one (on
+# 2026-11-27 every connection with an official peer timed out 10 s after it), and later
+closed = {"timeout": 0, "other": 0}
+closed_later = 0
+for line in lines(f"{work}/n{x}/debug.log"):
+    if line[:19] < since or "was closed, active:" not in line:
+        continue
+    if line[:19] < until:
+        closed["timeout" if "Connection timeout" in line else "other"] += 1
+    else:
+        closed_later += 1
+lag_re = re.compile(r"detect round lag \(global (\d+), local (\d+)[;)]")
+rows = {}
+for i in range(1, nodes + 2):
+    r = dict(rounds=0, trusted=0, episodes=set(), slow=0, gray=0, removed=0)
+    for line in lines(f"{work}/n{i}/node.log"):
+        if line[1:20] < since:
+            continue
+        if "=====" in line and " R-" in line:
+            r["rounds"] += 1
+            if "TRUSTED [" in line:
+                r["trusted"] += 1
+        elif "detect round lag" in line:
+            m = lag_re.search(line)
+            if m:
+                r["episodes"].add(int(m.group(2)))
+        elif "last round >" in line:
+            r["slow"] += 1
+        elif "OWN KEY gray-listed" in line:
+            r["gray"] += 1
+        elif "neighbour removed" in line:
+            r["removed"] += 1
+    rows[i] = r
+
+
+def warned(i, text):
+    return any(text in line for name in ("node.log", "debug.log", "stdout.log") for line in lines(f"{work}/n{i}/{name}"))
+
+
+print(f"SAME PORT: from {since} (the start of n{second} {key2[:8]}, the second node behind the NAT of n{x} {key[:8]})")
+print("SAME PORT: node  rounds  trusted%  lag-episodes  slow-rounds  own-key-gray  neighbours-removed")
+for i, r in rows.items():
+    share = 100.0 * r["trusted"] / r["rounds"] if r["rounds"] else 0.0
+    mark = "*" if i == x else ("+" if i == second else " ")
+    print(f"SAME PORT: n{i:<3}{mark} {r['rounds']:6d}  {share:7.1f}%  {len(r['episodes']):12d}  {r['slow']:11d}  "
+          f"{r['gray']:12d}  {r['removed']:18d}")
+others = [r for i, r in rows.items() if i not in (x, second)]
+rounds = sorted(r["rounds"] for r in others)
+median = rounds[len(rounds) // 2] if rounds else 0
+shares = sorted(100.0 * r["trusted"] / r["rounds"] if r["rounds"] else 0.0 for r in others)
+rx = rows[x]
+failed_dials = sum(dial_failures.values())
+print(f"SAME PORT: connections of n{x} closed in the first 60 s: {closed['timeout']} by timeout, {closed['other']} "
+      f"otherwise; {closed_later} later")
+print(f"SAME PORT: peers that could not dial n{x}: "
+      + (", ".join(f"n{i} {c} time(s)" for i, c in sorted(dial_failures.items())) or "none"))
+print("SAME PORT: dials answered by another id: "
+      + (", ".join(f"n{i} {c}" for i, c in sorted(answered.items())) or "none"))
+# the harness itself: a second node that never ran tested nothing
+second_ran = any("Last written sequence" in line or "=====" in line
+                 for name in ("node.log", "stdout.log") for line in lines(f"{work}/n{second}/{name}"))
+print(f"SAME PORT: n{second} ran: {'yes' if second_ran else 'NO (no node.log progress: the harness failed)'}")
+warn_second = warned(second, "answers at this node's address")
+warn_first = warned(x, "is announced at this node's address")
+print(f"SAME PORT: warning on n{second} (another node answers at its address): {'yes' if warn_second else 'no'}; "
+      f"on n{x} (another node announced at its address): {'yes' if warn_first else 'no'}")
+ok = (second_ran and rx["rounds"] * 10 >= median * 9 and len(rx["episodes"]) <= max_lag and rx["slow"] <= max_slow
+      and closed["timeout"] <= max_timeouts and failed_dials <= max_dial
+      and (not warnings or (warn_second and warn_first)))
+print(f"SAME PORT RESULT: n{x} {'kept its peers' if ok else 'did NOT keep its peers'}: {rx['rounds']} rounds against a "
+      f"median of {median} (at least 90 %), {len(rx['episodes'])} lag episodes (limit {max_lag}), {rx['slow']} slow rounds "
+      f"(limit {max_slow}), {closed['timeout']} connections closed by timeout in the first 60 s (limit {max_timeouts}), "
+      f"{failed_dials} failed dials (limit {max_dial}), trusted in {rx['trusted']} of {rx['rounds']} rounds (median "
+      f"share of the others {shares[len(shares) // 2] if shares else 0:.1f} %)")
+sys.exit(0 if ok else 1)
+PY
+    [ "$sameport_status" -eq 0 ] || { echo "FAIL: n$SAMEPORT_NODE lost its peers when a second node announced its address"; exit 1; }
 fi
 
 # RESET_NODE: network resets on the live network, and the node back afterwards
