@@ -841,6 +841,7 @@ bool Node::initRunning() {
     cslog() << "Blockchain is ready, contains " << WithDelimiters(stat_.totalTransactions()) << " transactions";
     // full digest once here, before taking part in the network; incremental from now on
     logStateDigest(blockChain_.getLastSeq());
+    logCommunityBootstrapSettings();
 
 #ifdef NODE_API
     api_->run();
@@ -1567,6 +1568,28 @@ cs::BootstrapWeight Node::calculateBootStrapWeight(const cs::PublicKeys& confida
     return cs::bootstrapWeight(initialConfidants_, confidants);
 }
 
+
+// one line at the start: is the community bootstrap fallback armed, with how many keys and which wait
+void Node::logCommunityBootstrapSettings() const {
+    const auto& settings = cs::ConfigHolder::instance().config()->getCommunityBootstrapSettings();
+    if (settings.confidants.empty()) {
+        cslog() << "COMMUNITY BOOTSTRAP: fallback off (" << (settings.source.empty() ? std::string("no keys") : settings.source) << ")";
+        return;
+    }
+    const auto& keys = settings.confidants;
+    const bool listed = std::find(keys.begin(), keys.end(), solver_->getPublicKey()) != keys.end();
+    cslog() << "COMMUNITY BOOTSTRAP: fallback armed, " << keys.size() << " keys from " << settings.source
+            << (listed ? " (this node is listed)" : "") << ", wait " << settings.stallMinutes
+            << " min: after that long without a block, a round or a regular bootstrap, and with no neighbour ahead, "
+            << "the listed nodes holding the last block may restart the network if they are more than half of the list ("
+            << keys.size() / 2 + 1 << " of " << keys.size() << ") and the table has at least " << cs::kCommunityMinTable
+            << " keys; [community_bootstrap] enabled=false turns it off";
+    if (keys.size() < cs::kCommunityMinTable) {
+        cswarning() << "COMMUNITY BOOTSTRAP: only " << keys.size() << " valid keys in " << settings.source << ", fewer than "
+                    << cs::kCommunityMinTable << ": a table needs at least " << cs::kCommunityMinTable
+                    << " keys, so with the initial confidants stopped the fallback can never restart the network";
+    }
+}
 
 std::set<cs::PublicKey> Node::communityConfidants() const {
     const auto& keys = cs::ConfigHolder::instance().config()->getCommunityBootstrapSettings().confidants;
