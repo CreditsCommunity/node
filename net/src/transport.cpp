@@ -301,6 +301,7 @@ bool Transport::sendDirectIfKnown(Packet&& pack, const cs::PublicKey& receiver) 
 
 void Transport::resetNetwork() {
     cswarning() << "TRANSPORT> network reset: closing every connection and looking the peers up again";
+    neighbourhood_.testLiftFault();  // test network builds: the CS_TEST_DROP_ROUNDS fault ends with a reset
     host_.Reset();
 }
 

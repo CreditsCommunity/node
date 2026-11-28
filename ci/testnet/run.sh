@@ -284,8 +284,9 @@
 #        PARTIAL_NODE (default 0 = off): that node receives only part of the rounds, as the mainnet node
 #        of 2026-11-27 that got a quarter of the round packages and kept its head by SYNC for 17 hours
 #        with a ROUND LAG never confirmed: from block PARTIAL_AT (default 300) it drops the round tables
-#        of PARTIAL_PCT % of the rounds (default 75; CS_TEST_DROP_ROUNDS, test network builds) until its
-#        next network reset, which lifts the fault as a restart did on mainnet. PARTIAL_EXPECT=reset
+#        of PARTIAL_PCT % of the rounds and the pongs of PARTIAL_PCT % of its neighbours, which stay
+#        neighbours with stale announcements as on mainnet (default 75; CS_TEST_DROP_ROUNDS, test
+#        network builds) until its next network reset, which lifts the fault as a restart did there. PARTIAL_EXPECT=reset
 #        (default): the node must confirm a ROUND LAG by its own chain (signal own-chain) and reset its
 #        network; from 60 s after the reset, for PARTIAL_CHECK_MINUTES (default 8), it must follow at
 #        least 90 % of the median rounds with at most 5 lag episodes. PARTIAL_EXPECT=lag (the
