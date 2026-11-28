@@ -315,6 +315,9 @@ jobs:
           # after its restart): no ROUND LAG, no network reset on any node
           - name: net-round-lag-healthy
             env: ROUND_LAG_NONE=1 CS_TEST_ROUNDLAG=180,5,120,60,600 CS_TEST_STAGE_BROADCAST=1
+          # the same with the usual routing (stage messages direct between connected confidants)
+          - name: net-round-lag-healthy-direct
+            env: ROUND_LAG_NONE=1 CS_TEST_ROUNDLAG=180,5,120,60,600
           # the network reset of a persistent ROUND LAG (net::Host::Reset) on a live network: n9 resets at
           # blocks 400 and 700 (CS_TEST_RESET_AT_SEQ, test builds only); its neighbours must come back
           # after each reset, and it must keep up and be trusted again for 10 min after the last one

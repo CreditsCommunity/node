@@ -2722,6 +2722,8 @@ if first_lag:
     print(f"PARTIAL: first warning: {first_lag[first_lag.find('ROUND LAG:'):]}")
 if syn < 10:
     problems.append(f"only {syn} rounds without a round table while the fault was on: the fault did not act")
+if ep < 10:
+    problems.append(f"only {ep} lag episodes while the fault was on: the node did not hear the later rounds as on mainnet")
 if expect == "reset":
     if not resets or not lifted:
         problems.append("no network reset: the partial reception was never confirmed as a ROUND LAG")
