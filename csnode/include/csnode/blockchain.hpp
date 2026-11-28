@@ -1,6 +1,7 @@
 #ifndef BLOCKCHAIN_HPP
 #define BLOCKCHAIN_HPP
 
+#include <atomic>
 #include <chrono>
 #include <limits>
 #include <functional>
@@ -154,6 +155,12 @@ public:
      */
 
     bool storeBlock(csdb::Pool& pool, cs::PoolStoreType type);
+
+    // blocks stored by SYNC (PoolStoreType::Synced, written to the chain) since the start: the ROUND
+    // LAG own-chain signal (cs::roundlag) compares them with the blocks the node built from its rounds
+    uint64_t syncedBlocksStored() const {
+        return syncedBlocksStored_.load(std::memory_order_relaxed);
+    }
 
     /**
      * @fn    std::optional<csdb::Pool> BlockChain::createBlock(csdb::Pool pool);
@@ -820,6 +827,7 @@ private:
         bool vouched = false;  // passed competingBlockMayTriggerUnwind()
     };
     std::optional<CompetingBlock> competing_;  // the competing block being handled (for the record)
+    std::atomic<uint64_t> syncedBlocksStored_{0};  // see syncedBlocksStored()
     std::optional<std::pair<cs::PublicKey, cs::Sequence>> syncSource_;
     std::function<std::string(const cs::PublicKey&)> peerAddressResolver_;
     cs::Sequence resolveForkSeq_ = cs::kWrongSequence;

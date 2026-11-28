@@ -54,6 +54,13 @@ public:
     bool contains(const cs::PublicKey& neighbour) const;
     void add(const std::set<cs::PublicKey>&);
 
+    // CS_TEST_DROP_ROUNDS (test network builds only, see Node::onRoundLagTick): the pongs of most
+    // neighbours are lost while the fault lasts, so their announced last blocks go stale as on the
+    // mainnet node of 2026-11-27 (16 neighbours, at most 3 of them announcing blocks ahead); the next
+    // network reset lifts it. Declared in every build (this class is a member of Transport, whose
+    // header targets without CREDITS_TESTNET include too: one layout for all); does nothing elsewhere
+    void testLiftFault();
+
 public signals:
     NeighbourPingSignal neighbourPingReceived;
 
@@ -76,6 +83,7 @@ private:
 
     void gotVersionReply(const cs::PublicKey&, const Packet&);
     void gotPong(const cs::PublicKey&, const Packet&);
+    bool testPongLost(const cs::PublicKey&);
 
     bool isLimitReached() const;
     bool isCompatible(const PeerInfo&) const;
@@ -93,6 +101,12 @@ private:
 
     mutable std::mutex neighbourMutex_;
     std::unordered_map<cs::PublicKey, PeerInfo> neighbours_;
+
+    std::mutex testMutex_;
+    int testPct_ = -1;            // -1: CS_TEST_DROP_ROUNDS not read yet, 0: no fault
+    uint64_t testFrom_ = 0;
+    bool testChosen_ = false;
+    std::set<cs::PublicKey> testLive_;  // the neighbours whose pongs still arrive
 
     mutable std::mutex peersMux_;
     std::unordered_set<cs::PublicKey> compatiblePeers_;

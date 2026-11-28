@@ -53,6 +53,73 @@ void Monitor::pruneLocked(int64_t nowSeconds) const {
     for (auto it = episodes_.begin(); it != episodes_.end();) {
         it = nowSeconds - it->second.time > settings_.window ? episodes_.erase(it) : std::next(it);
     }
+    while (!chain_.empty() && nowSeconds - chain_.front().time > settings_.window) {
+        chain_.pop_front();
+    }
+}
+
+void Monitor::onChain(int64_t nowSeconds, uint64_t lastSeq, uint64_t round, uint64_t synced, uint64_t roundsStarted) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!chain_.empty() && nowSeconds < chain_.back().time) {
+        return;
+    }
+    chain_.push_back(ChainSample{nowSeconds, lastSeq, round, synced, roundsStarted});
+    pruneLocked(nowSeconds);
+}
+
+Monitor::OwnChain Monitor::ownChainLocked() const {
+    OwnChain own;
+    if (chain_.size() < 2) {
+        return own;
+    }
+    const auto& first = chain_.front();
+    const auto& last = chain_.back();
+    // the samples span the window, one tick of slack or two (they are taken every 5 s)
+    own.covered = last.time - first.time >= settings_.window - 15;
+    own.blocks = last.lastSeq > first.lastSeq ? last.lastSeq - first.lastSeq : 0;
+    own.synced = last.synced >= first.synced ? last.synced - first.synced : 0;
+    own.rounds = last.rounds >= first.rounds ? last.rounds - first.rounds : 0;
+    for (const auto& c : chain_) {
+        own.maxBehind = std::max(own.maxBehind, c.round > c.lastSeq ? c.round - c.lastSeq : uint64_t{0});
+    }
+    const uint64_t minBlocks = std::max<uint64_t>(10, static_cast<uint64_t>(settings_.window) / 10);
+    own.holds = own.covered && own.blocks >= minBlocks && own.maxBehind <= settings_.nearHead && 2 * own.synced > own.blocks &&
+                2 * own.rounds < own.blocks;
+    return own;
+}
+
+Monitor::OwnChain Monitor::ownChain(int64_t nowSeconds) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    pruneLocked(nowSeconds);
+    return ownChainLocked();
+}
+
+size_t Monitor::countingLocked(const OwnChain& own, std::string* signal) const {
+    const size_t quorum = confirmedLocked();
+    const bool byOwn = own.holds && episodes_.size() >= settings_.episodes;
+    if (quorum >= settings_.episodes) {
+        *signal = byOwn ? "quorum+own-chain" : "quorum";
+        return byOwn ? episodes_.size() : quorum;
+    }
+    if (byOwn) {
+        *signal = "own-chain";
+        return episodes_.size();
+    }
+    signal->clear();
+    return quorum;
+}
+
+std::string Monitor::confirmationLocked(size_t count, const std::string& signal, const OwnChain& own) const {
+    std::ostringstream os;
+    os << count << " lag episodes in the last " << minutes(settings_.window) << " confirmed by ";
+    if (signal == "quorum") {
+        os << "a quorum of neighbours (ahead by 2 blocks or more)";
+    }
+    else {
+        os << (signal == "own-chain" ? "" : "a quorum of neighbours and by ") << "the node's own chain ("
+           << own.synced << " of " << own.blocks << " blocks came by SYNC, " << own.rounds << " rounds followed)";
+    }
+    return os.str();
 }
 
 size_t Monitor::confirmedLocked() const {
@@ -84,8 +151,9 @@ Settings settingsFromText(const char* text) {
     if (text == nullptr) {
         return s;
     }
-    long long v[5] = {0, 0, 0, 0, 0};
-    if (std::sscanf(text, "%lld,%lld,%lld,%lld,%lld", &v[0], &v[1], &v[2], &v[3], &v[4]) != 5) {
+    long long v[6] = {0, 0, 0, 0, 0, static_cast<long long>(s.nearHead)};
+    const int n = std::sscanf(text, "%lld,%lld,%lld,%lld,%lld,%lld", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5]);
+    if (n != 5 && n != 6) {
         return s;
     }
     for (const auto x : v) {
@@ -93,6 +161,7 @@ Settings settingsFromText(const char* text) {
             return Settings{};
         }
     }
+    s.nearHead = static_cast<uint64_t>(v[5]);
     s.window = v[0];
     s.episodes = static_cast<size_t>(v[1]);
     s.persistAfter = v[2];
@@ -108,14 +177,19 @@ Tick Monitor::tick(int64_t nowSeconds, bool resetAllowed) {
         resetTimes_.pop_front();
     }
     Tick result;
-    const size_t count = confirmedLocked();
-    const bool lagNow = count >= settings_.episodes;
+    const OwnChain own = ownChainLocked();
+    std::string signal;
+    const size_t count = countingLocked(own, &signal);
+    const bool lagNow = !signal.empty();
 
     if (!lagNow) {
         if (persistent_) {
             std::ostringstream os;
-            os << "ROUND LAG over: " << count << " lag episode(s) in the last " << minutes(settings_.window) << " after "
-               << minutes(nowSeconds - lagSince_) << " of lag";
+            os << "ROUND LAG over: " << count << " confirmed lag episode(s) in the last " << minutes(settings_.window);
+            if (own.blocks > 0) {
+                os << ", " << own.synced << " of " << own.blocks << " blocks by SYNC";
+            }
+            os << " after " << minutes(nowSeconds - lagSince_) << " of lag (signal: " << signal_ << ")";
             if (resets_ > 0) {
                 os << " and " << resets_ << " network reset(s)";
             }
@@ -128,11 +202,16 @@ Tick Monitor::tick(int64_t nowSeconds, bool resetAllowed) {
         lagSince_ = 0;
         persistent_ = false;
         resets_ = 0;
+        signal_.clear();
         return result;
     }
 
     if (lagSince_ == 0) {
         lagSince_ = nowSeconds;
+        result.statusChanged = true;
+    }
+    if (signal != signal_) {
+        signal_ = signal;
         result.statusChanged = true;
     }
     if (nowSeconds - lagSince_ < settings_.persistAfter) {
@@ -160,8 +239,7 @@ Tick Monitor::tick(int64_t nowSeconds, bool resetAllowed) {
             return result;
         }
         std::ostringstream held;
-        held << "ROUND LAG: " << count << " confirmed lag episodes in the last " << minutes(settings_.window) << ", for "
-             << minutes(nowSeconds - lagSince_) << ", while the node holds a fork (FORK HELD): no network reset, "
+        held << "ROUND LAG: " << confirmationLocked(count, signal, own) << ", for " << minutes(nowSeconds - lagSince_) << ", while the node holds a fork (FORK HELD): no network reset, "
              << "its neighbours are on the chain it refuses";
         lastWarning_ = nowSeconds;
         result.warning = true;
@@ -173,8 +251,8 @@ Tick Monitor::tick(int64_t nowSeconds, bool resetAllowed) {
     }
 
     std::ostringstream os;
-    os << "ROUND LAG: " << count << " confirmed lag episodes in the last " << minutes(settings_.window) << ", for "
-       << minutes(nowSeconds - lagSince_) << " (round packages arrive late or not at all, blocks come by SYNC): ";
+    os << "ROUND LAG: " << confirmationLocked(count, signal, own) << ", for " << minutes(nowSeconds - lagSince_)
+       << " (round packages arrive late or not at all, blocks come by SYNC): ";
     if (resetDue) {
         lastReset_ = nowSeconds;
         ++resets_;
@@ -182,7 +260,10 @@ Tick Monitor::tick(int64_t nowSeconds, bool resetAllowed) {
         resetTimes_.push_back(nowSeconds);
         result.reset = true;
         os << "rebuilding the network sessions, as a restart would (connections dropped, peers looked up again; reset "
-           << resets_ << "; reason: " << count << " rounds confirmed behind by a quorum of neighbours)";
+           << resets_ << "; reason: " << (signal == "own-chain" ? "the node's own chain shows it does not follow the rounds"
+                                         : signal == "quorum" ? "rounds confirmed behind by a quorum of neighbours"
+                                                              : "rounds confirmed behind by a quorum of neighbours and by the node's own chain")
+           << "; signal: " << signal << ")";
     }
     else {
         int64_t next = settings_.resetEvery;
@@ -222,7 +303,8 @@ size_t Monitor::resets() const {
 size_t Monitor::episodesInWindow(int64_t nowSeconds) const {
     std::lock_guard<std::mutex> lock(mutex_);
     pruneLocked(nowSeconds);
-    return confirmedLocked();
+    std::string signal;
+    return countingLocked(ownChainLocked(), &signal);
 }
 
 size_t Monitor::seenInWindow(int64_t nowSeconds) const {
@@ -241,8 +323,15 @@ std::string Monitor::statusJson(int64_t wallUnix, int64_t nowSeconds) const {
     if (lagSince_ != 0) {
         os << "    \"since\": \"" << utc(wallUnix - (nowSeconds - lagSince_)) << "\",\n";
     }
-    os << "    \"episodes\": \"" << confirmedLocked() << "\",\n";
-    os << "    \"unconfirmed\": \"" << episodes_.size() - confirmedLocked() << "\",\n";
+    const OwnChain own = ownChainLocked();
+    std::string signal;
+    const size_t counting = countingLocked(own, &signal);
+    os << "    \"episodes\": \"" << counting << "\",\n";
+    os << "    \"unconfirmed\": \"" << episodes_.size() - counting << "\",\n";
+    os << "    \"signal\": \"" << signal << "\",\n";
+    os << "    \"blocks\": \"" << own.blocks << "\",\n";
+    os << "    \"blocks_by_sync\": \"" << own.synced << "\",\n";
+    os << "    \"rounds_followed\": \"" << own.rounds << "\",\n";
     os << "    \"window_minutes\": \"" << settings_.window / 60 << "\",\n";
     os << "    \"resets\": \"" << resets_ << "\",\n";
     os << "    \"resets_total\": \"" << totalResets_ << "\"";

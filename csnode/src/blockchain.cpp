@@ -3297,6 +3297,9 @@ bool BlockChain::storeBlock(csdb::Pool& pool, cs::PoolStoreType type) {
         // write immediately
         if (recordBlock(pool, false).has_value()) {
             csdebug() << kLogPrefix << "block #" << poolSequence << " has recorded to chain successfully";
+            if (type == cs::PoolStoreType::Synced) {
+                syncedBlocksStored_.fetch_add(1, std::memory_order_relaxed);
+            }
             // unable to call because stack overflow in case of huge written blocks amount possible:
             // testCachedBlocks();
             blocksToBeRemoved_ = 1;
