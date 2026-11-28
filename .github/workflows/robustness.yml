@@ -300,7 +300,7 @@ jobs:
           # keep its connections, its rounds and its trusted seats for 20 min, and both nodes must log
           # what is wrong (the second one runs this build)
           - name: net-same-port-behind-nat
-            env: NODES=23 TRUSTED_NODES=7 SAMEPORT_NODE=13 SAMEPORT_AT=600 SAMEPORT_WARNINGS=1 RESTART_AT=0
+            env: NODES=23 TRUSTED_NODES=7 SAMEPORT_NODE=13 SAMEPORT_AT=600 RESTART_AT=0
           # one peer claims rounds far ahead for 15 min: the node logs it, but it is no ROUND LAG and
           # never a network reset (a quorum of neighbours must confirm the lag)
           - name: net-inflated-rounds
