@@ -2,6 +2,7 @@
 #include "transport.hpp"
 
 #include <algorithm>
+#include <cstdlib>
 #include <thread>
 #include <unordered_set>
 
@@ -244,6 +245,16 @@ void Transport::sendBroadcast(Packet&& pack) {
 }
 
 void Transport::sendBroadcastIfNoConnection(Packet&& pack, const cs::PublicKey& receiver) {
+#ifdef CREDITS_TESTNET
+    // CS_TEST_STAGE_BROADCAST (test network builds only): always the broadcast path, as on mainnet where
+    // most confidants have no direct connection to each other and their stage messages reach every
+    // node; in a small test network all are connected, and a node never hears a later round's stages
+    static const bool viaBroadcast = std::getenv("CS_TEST_STAGE_BROADCAST") != nullptr;
+    if (viaBroadcast) {
+        host_.SendBroadcast(pack.moveData());
+        return;
+    }
+#endif
     host_.SendBroadcastIfNoConnection(toNodeId(receiver), pack.moveData());
 }
 
@@ -290,6 +301,7 @@ bool Transport::sendDirectIfKnown(Packet&& pack, const cs::PublicKey& receiver) 
 
 void Transport::resetNetwork() {
     cswarning() << "TRANSPORT> network reset: closing every connection and looking the peers up again";
+    neighbourhood_.testLiftFault();  // test network builds: the CS_TEST_DROP_ROUNDS fault ends with a reset
     host_.Reset();
 }
 

@@ -491,11 +491,30 @@ into the plan's BootstrapSignature protocol.
   counts only if, at that moment, a quorum of distinct neighbours (at least 3 and more than half)
   announced a last block at least two above the node's own: the round number in a packet header is
   the sender's word, and one peer sending inflated rounds must not make the node reset its network.
+  A round also counts when the node's own chain confirms the lag: over the last 10 minutes the chain
+  advanced (at least 60 blocks: not a network-wide stall), the node was never more than 100 blocks
+  behind its round (not a catch-up from far behind: start-up, downtime, snapshot), more than half of
+  the blocks it stored came by SYNC and it started a round for fewer than half of them. A node that
+  receives a quarter of the round packages and keeps its head by SYNC of a few blocks is a few blocks
+  behind at most, too briefly for its neighbours' announcements to make a quorum (mainnet, 2026-11-27:
+  17 hours, never confirmed). Blocks are stored only with their signatures checked, and a round number
+  in a header confirms nothing. Forged round tables can: the node sets its round from a round table
+  before checking its signatures and keeps it when the check fails unless it was at the head (official
+  code), so a peer feeding a node that is already a few blocks behind a forged table some rounds ahead
+  every few rounds keeps it syncing. That denial of service exists without this change; with it, the
+  node also resets its network, at most 2 times an hour with the backoff below. The own-chain path still
+  needs at least 5 lag episodes, i.e. that the node hears later rounds' messages (the stage messages of
+  confidants without a direct connection); a partial reception that loses those as well stays
+  unconfirmed. Residual risk: a failure of round-package propagation across the whole network while
+  blocks still advance would make every community node reset, each at most 2 times an hour, staggered
+  by its own timing. In `round-lag.json`, `episodes` counts the episodes confirmed by either signal and
+  `unconfirmed` the others (before: by the quorum only); `signal` names the signal.
   When it lags in at least 5 such rounds in 10 minutes, for 10 minutes, it warns `ROUND LAG` with
   what it does about it and rebuilds its network sessions as a restart would (`net::Host::Reset`:
   every connection closed, the routing table looked up again, the neighbours handshaked again): the
   first reset at once, the next one 15 minutes later at the earliest, the interval doubling up to 4
-  hours, never more than 2 in an hour, each logged with its reason; `ROUND LAG over` when it keeps up
+  hours, never more than 2 in an hour, each logged with its reason and the signal that confirmed it
+  (`quorum`, `own-chain` or both); `ROUND LAG over` when it keeps up
   again. No reset while the node holds a fork (FORK HELD: its neighbours are ahead on the chain it
   refuses); the warning says so, and the healthcheck reports the fork. The state is in `round-lag.json` next to
   the `db` folder, and the Docker healthcheck reports the container unhealthy while the lag persists.
