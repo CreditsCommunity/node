@@ -176,6 +176,15 @@ Everything listed here is in release 4.2.532-community.20.2 or earlier.
   ones. A node behind a NAT pings the peers of its routing table to keep its connections open, so
   that peers can still reach it and relay round packages.
   [#198](https://github.com/CreditsCommunity/node/pull/198)
+- **A second node announcing the same address cannot cut a node off.** When two nodes behind one
+  public address announce the same p2p port, forwarded to only one of them, the peers' connections
+  meant for the other reach the forwarded one. It now refuses them instead of taking them, so its
+  official peers keep their connections with it (before, it lost most of them and received about a
+  quarter of the rounds). It logs `WARNING: another node, <id>, is announced at this node's address`;
+  the misconfigured node checks every 10 minutes the address its peers record for it and logs an
+  error `Another node, <id>, answers at this node's address` telling its operator to use another
+  port, forwarded to it.
+  [#207](https://github.com/CreditsCommunity/node/pull/207)
 - **Round lag safety net.** When several neighbours confirm that the node has been rounds behind for
   10 minutes, it logs `ROUND LAG` and rebuilds its network connections, with backoff and never while
   FORK HELD. The Docker healthcheck reports unhealthy while the lag lasts.

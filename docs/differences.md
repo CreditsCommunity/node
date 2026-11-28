@@ -496,6 +496,24 @@ consensus rules.
   rebuilds the p2p sessions as a restart would (used by `ROUND LAG`, see above; pending dials are
   abandoned without marking their peers unreachable). Nothing changes on the wire but those pings,
   which any node answers.
+- **A dial meant for another node is never taken.** Two nodes behind one public address that
+  announce the same p2p port (the default 9500 or 9510, forwarded to one of them only) are recorded
+  by their peers at the same address, and the dials meant for the second reach the first. The
+  official p2p takes the answer under the id that answers: the answering node gets a second
+  connection with each official peer, which both ends then use for their sends (a hash multimap puts
+  the newest connection first), the old one times out unused 10 s later, and the official
+  `OnConnectionDropped` erases every connection with that peer in the same direction, the new one
+  too. The peer is left without a connection it can send on and, with the port it had rewritten for a
+  node behind a NAT, cannot dial it again: on mainnet on 2026-11-27 a NAS node lost every connection
+  with 24 official and older community peers 10 s after a second node on the same NAS joined, and
+  received about a quarter of the rounds for 17 hours. The fork refuses a connection whose
+  registration names another node: it closes it at once, or, when the dialler sets a flag in the
+  registration's reserved header field (every dial of the fork does; other versions neither set nor
+  read it), answers with its own registration, which the dialler drops, and never takes it. The node
+  logs, once every 10 minutes per id, that another node is announced at its address. Every 10 minutes
+  (the first time 2 minutes after the start) a node looks up its own id; the endpoint a peer records
+  for it is dialled, and when another id answers there it logs an error telling the operator to give
+  the node another port, forwarded to it. Nothing else changes on the wire.
 - **The two sides of a network cut find each other again.** The p2p routing table evicts a peer
   that misses three pings (about 30 s). After a longer cut every node of the other side is evicted,
   and the official code never sends it a datagram again: lookups ask only the nodes still in the

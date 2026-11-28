@@ -42,7 +42,9 @@ lines under the new release.
 
 ## Not released yet
 
-Nothing yet.
+| PR | Change |
+|---|---|
+| #207 | p2p: a connection meant for another node (a second node announcing this node's address, same public IP and port) is refused, not taken, so it no longer cuts the node off from its official peers; both nodes log what is wrong, the misconfigured one after checking every 10 min who answers at the address its peers record (CreditsCommunity/p2p#6); robustness `net-same-port-behind-nat` |
 
 ## community.20.2 — 2026-11-28
 
