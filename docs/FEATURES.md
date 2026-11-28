@@ -166,7 +166,7 @@ Everything listed here is in release 4.2.532-community.20.2 or earlier.
   prefers the chosen branch once. See "If your node reports FORK HELD" in
   [quick-start.md](quick-start.md).
   [#189](https://github.com/CreditsCommunity/node/pull/189), [#192](https://github.com/CreditsCommunity/node/pull/192), [#193](https://github.com/CreditsCommunity/node/pull/193)
-- **Community bootstrap fallback.** If every official node stops, after 10 minutes without a block
+- **Community bootstrap fallback.** If every official node stops, after 20 minutes without a block
   more than half of the community nodes listed in `community_bootstrap.txt` may restart the network
   with a table of initial and listed keys signed by its starter; official nodes then sync the
   blocks. On in the community packages and the Docker image (the start-up log says `COMMUNITY

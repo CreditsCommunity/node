@@ -293,7 +293,7 @@ foreach ($l in $lines) {
     if ($inCb -and $l -match '^\s*confidants\s*=') { $cbOwnList = $true }
 }
 Write-Host '   If every official node stops at once, the network stalls until they are back. With the'
-Write-Host '   community bootstrap fallback, after 10 minutes without a block (and no node ahead), more than'
+Write-Host '   community bootstrap fallback, after 20 minutes without a block (and no node ahead), more than'
 Write-Host '   half of the community nodes listed in community_bootstrap.txt may restart it; the official'
 Write-Host '   nodes take those blocks when they return. Nothing changes while blocks come.'
 if ($cbOwnList) {

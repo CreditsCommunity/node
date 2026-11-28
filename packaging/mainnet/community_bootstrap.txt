@@ -2,7 +2,7 @@
 #
 # The node reads this file when config.ini sets no [community_bootstrap] confidants= (see
 # docs/differences.md, "Community bootstrap fallback"). If no block, round or regular bootstrap comes
-# for stall_minutes (default 10) and no neighbour is ahead, these nodes may restart the network
+# for stall_minutes (default 20) and no neighbour is ahead, these nodes may restart the network
 # without the official nodes; a restart needs more than half of them (4 of 6) holding the last
 # block. Every node that should take part needs the same list: do not edit it by hand (a new
 # package replaces it); set confidants= in config.ini for your own list, or enabled=false to turn
@@ -10,12 +10,11 @@
 #
 # Chosen on 2026-11-28 (owner decision: the nodes that today announce the community version), each
 # with at least 500,000 CS of stake (balance + delegations; MinStakeValue, 50,000, is what a key
-# needs to sign a round). Evidence: knowledge note "Community Bootstrap Fallback", 2026-11-28.
+# needs to sign a round).
 #
-# Review rule (2026-11-28): this list is reviewed at every release: the nodes that announce the
-# community version then, with at least 50,000 CS of stake, checked against recent trusted seats;
-# drop a node whose stake ends or that no longer signs. Due at the next review: the delegation of
-# 6ZW39KmR ends on 2026-12-29; KjLas6H5 signed 2 rounds in 30,000 blocks on 2026-11-28.
+# Rule (2026-11-28): the list is checked and updated at every release: the nodes that announce the
+# community version then, and the stake of every listed key (at least 50,000 CS to sign a round);
+# a key without that stake, or that no longer signs rounds, is dropped.
 6ZW39KmRu5RYrNrtP47N2qCp3YKEZg9SmXAeatZnPA2g   # 155.133.27.61
 7hWM6wvsojdPy3A2pQjqWKtfJM4hQRCWe3YC2hB2WzbE   # 173.212.209.28
 CGHoC52eRCdi61JN3bBd2DCFCVJrbSSfHXVS3PZ3nSXP   # 45.13.233.185

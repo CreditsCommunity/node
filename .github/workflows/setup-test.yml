@@ -170,11 +170,11 @@ jobs:
           python ci/snapshot/check_node.py wait-head --api 127.0.0.1:9090 --timeout-min 45 \
             --exit-file csnode/node-exit.txt --api-grace-min 6 || { tail -n 60 csnode/stdout.log | cut -c1-300; exit 1; }
           grep -ah 'snapshot.json verified\|STATE DIGEST' csnode/log/log_*.txt | tail -3 | cut -c1-200
-          # the package's list arms the community bootstrap fallback (default wait 10 min); a node
+          # the package's list arms the community bootstrap fallback (default wait 20 min); a node
           # older than that start-up line (a $TAG before it) says nothing about it
           if grep -aq 'COMMUNITY BOOTSTRAP: fallback' csnode/log/log_*.txt; then
             grep -ah 'COMMUNITY BOOTSTRAP: fallback' csnode/log/log_*.txt | tail -1 | cut -c1-300
-            grep -aq 'COMMUNITY BOOTSTRAP: fallback armed, [0-9]* keys from [^ ]*community_bootstrap.txt.*, wait 10 min' csnode/log/log_*.txt
+            grep -aq 'COMMUNITY BOOTSTRAP: fallback armed, [0-9]* keys from [^ ]*community_bootstrap.txt.*, wait 20 min' csnode/log/log_*.txt
           else
             echo "the node of $TAG predates the community bootstrap start-up line"
           fi

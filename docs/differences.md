@@ -195,8 +195,8 @@ enabled=true
 ; the list when confidants= is not set: one or more keys per line, # starts a comment. No such file:
 ; the fallback is off. An empty value names no file
 confidants_file=community_bootstrap.txt
-; minutes without progress before the fallback may act (1 to 10080, default 10)
-stall_minutes=10
+; minutes without progress before the fallback may act (1 to 10080, default 20)
+stall_minutes=20
 ```
 
 **Where the list comes from, and who has it on.** The community packages and the Docker image ship
@@ -209,7 +209,7 @@ when and how they were chosen; one place in the repository, `packaging/mainnet/c
 So, without any setting:
 
 - a new install from a community package or the image has the fallback **on**, with the release's
-  list and a wait of 10 minutes;
+  list and a wait of 20 minutes;
 - a folder upgraded in place keeps its `config.ini`: without a `[community_bootstrap]` section, or
   with one that sets neither `enabled=false` nor `confidants=`, it is on as soon as the folder holds
   the package's `community_bootstrap.txt` (a package extracted over the folder, a new folder made
@@ -233,15 +233,14 @@ the network while the initial confidants are stopped. The node reads `config.ini
 removing `community_bootstrap.txt`, or changing the section, arms or disarms the fallback within
 that time, without a restart (the start-up line is not repeated).
 
-**The list is reviewed at every release** (rule of 2026-11-28): the nodes that announce the
-community version then, each with the stake to sign a round (at least 50,000 CS; the current ones
-have about 500,000), checked against recent trusted seats. A listed node whose stake ends or that
-no longer signs is dropped. Known at the first list: the delegation of `6ZW39KmR` ends on
-2026-12-29 and `KjLas6H5` rarely signs a round.
+**The list is checked and updated at every release** (rule of 2026-11-28): it holds the nodes that
+announce the community version at that time, and the stake of every listed key is checked then (a
+key needs at least 50,000 CS to sign a round). A key without that stake, or that no longer signs
+rounds, is dropped. There is no automatic check between releases.
 
 Until the community packages ship the file (release 4.2.532-community.20.2 and before), the option
 was off unless `confidants` listed keys, and `stall_minutes` defaulted to 30: a `config.ini` that
-set `confidants=` without `stall_minutes` now waits 10 minutes.
+set `confidants=` without `stall_minutes` now waits 20 minutes.
 
 With the list set, and only after `stall_minutes` in which the node saw no new block, no round
 package whose signatures it checked and accepted, and no regular bootstrap table, and while no

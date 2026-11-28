@@ -473,11 +473,11 @@ TEST(CommunityBootstrapConfig, OffWithoutTheSectionAndTheFile) {
     const auto c = parse("[params]\nipv6=false\n", dir.path());
     EXPECT_TRUE(c.confidants.empty());
     EXPECT_TRUE(c.enabled);
-    EXPECT_EQ(c.stallMinutes, 10u);
+    EXPECT_EQ(c.stallMinutes, 20u);
     EXPECT_EQ(c.source, "no " + (dir.dir / "community_bootstrap.txt").string());
 }
 
-// a community package: no section, the shipped list file next to config.ini arms it with a 10 minute wait
+// a community package: no section, the shipped list file next to config.ini arms it with a 20 minute wait
 TEST(CommunityBootstrapConfig, OnFromTheListFileWithoutTheSection) {
     const ConfigDir dir;
     const auto file = dir.write(std::string("# community nodes\n") + kKeyA + "  # one\n\n" + kKeyB + "\r\n" + kKeyA + "\nnotakey\n");
@@ -485,12 +485,12 @@ TEST(CommunityBootstrapConfig, OnFromTheListFileWithoutTheSection) {
     ASSERT_EQ(c.confidants.size(), 2u);
     EXPECT_EQ(c.confidants[0], decoded(kKeyA));
     EXPECT_EQ(c.confidants[1], decoded(kKeyB));
-    EXPECT_EQ(c.stallMinutes, 10u);
+    EXPECT_EQ(c.stallMinutes, 20u);
     EXPECT_EQ(c.source, file);
     // a section with only stall_minutes still takes the file
-    const auto d = parse("[community_bootstrap]\nstall_minutes=20\n", dir.path());
+    const auto d = parse("[community_bootstrap]\nstall_minutes=25\n", dir.path());
     EXPECT_EQ(d.confidants.size(), 2u);
-    EXPECT_EQ(d.stallMinutes, 20u);
+    EXPECT_EQ(d.stallMinutes, 25u);
 }
 
 // the list is read from the folder of config.ini only: a file in the working directory, or no known
@@ -608,9 +608,9 @@ TEST(CommunityBootstrapConfig, BadValuesAreLeftOut) {
     const auto c = parse(std::string("[community_bootstrap]\nconfidants=notakey ") + kKeyB + "\nstall_minutes=0\n");
     ASSERT_EQ(c.confidants.size(), 1u);
     EXPECT_EQ(c.confidants[0], decoded(kKeyB));
-    EXPECT_EQ(c.stallMinutes, 10u);
-    EXPECT_EQ(parse("[community_bootstrap]\nstall_minutes=10081\n").stallMinutes, 10u);
-    EXPECT_EQ(parse("[community_bootstrap]\nstall_minutes=5m\n").stallMinutes, 10u);
+    EXPECT_EQ(c.stallMinutes, 20u);
+    EXPECT_EQ(parse("[community_bootstrap]\nstall_minutes=10081\n").stallMinutes, 20u);
+    EXPECT_EQ(parse("[community_bootstrap]\nstall_minutes=5m\n").stallMinutes, 20u);
     EXPECT_EQ(parse("[community_bootstrap]\nstall_minutes=1\n").stallMinutes, 1u);
     // an empty list keeps it off
     EXPECT_TRUE(parse("[community_bootstrap]\nconfidants=\n").confidants.empty());

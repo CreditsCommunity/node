@@ -217,7 +217,7 @@
 #        bootstrap fallback ([community_bootstrap] confidants = every community key, stall_minutes =
 #        COMMUNITY_STALL_MINUTES, default 2), the network must restart without them; default - as a
 #        community package ships it: no [community_bootstrap] section, every community key in the node's
-#        community_bootstrap.txt, the default stall_minutes (10), and each community node must log
+#        community_bootstrap.txt, the default stall_minutes (20), and each community node must log
 #        "COMMUNITY BOOTSTRAP: fallback armed" at its start. With config or default the restart must not
 #        come before stall_minutes after the stop. COMMUNITY_BOOTSTRAP=config (or default)
 #        also runs without OFFICIAL_STOP_AT: the fallback must then never act (no "COMMUNITY BOOTSTRAP:"
@@ -397,8 +397,8 @@ OFFICIAL_FUND=${OFFICIAL_FUND:-0}
 COMMUNITY_BOOTSTRAP=${COMMUNITY_BOOTSTRAP:-none}
 case "$COMMUNITY_BOOTSTRAP" in none|trusted|config|default) ;; *) echo "COMMUNITY_BOOTSTRAP must be none, trusted, config or default, got '$COMMUNITY_BOOTSTRAP'"; exit 1 ;; esac
 COMMUNITY_STALL_MINUTES=${COMMUNITY_STALL_MINUTES:-2}
-# the wait the community nodes use: COMMUNITY_STALL_MINUTES with config, the node's default (10) with default
-COMMUNITY_STALL_DEFAULT=10
+# the wait the community nodes use: COMMUNITY_STALL_MINUTES with config, the node's default (20) with default
+COMMUNITY_STALL_DEFAULT=20
 [ "$COMMUNITY_BOOTSTRAP" != default ] || COMMUNITY_STALL_MINUTES=$COMMUNITY_STALL_DEFAULT
 COMMUNITY_STALL_STARTER=${COMMUNITY_STALL_STARTER:-0}
 COMMUNITY_STARTER=0       # the node given COMMUNITY_STALL_STARTER, set with the configs

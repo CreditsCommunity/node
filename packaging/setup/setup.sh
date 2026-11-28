@@ -333,7 +333,7 @@ case "$cur_cb" in false|off|no|0) cb_default=no ;; esac
 cb_keys=0
 [ ! -f community_bootstrap.txt ] || cb_keys=$(sed 's/#.*//' community_bootstrap.txt | tr ', \t\r' '\n\n\n\n' | grep -c . || true)
 echo "   If every official node stops at once, the network stalls until they are back. With the"
-echo "   community bootstrap fallback, after 10 minutes without a block (and no node ahead), more than"
+echo "   community bootstrap fallback, after 20 minutes without a block (and no node ahead), more than"
 echo "   half of the community nodes listed in community_bootstrap.txt may restart it; the official"
 echo "   nodes take those blocks when they return. Nothing changes while blocks come."
 if awk '/^[[:space:]]*\[/ { s = ($0 ~ /^[[:space:]]*\[community_bootstrap\]/) } s' "$config" | grep -q '^[[:space:]]*confidants[[:space:]]*='; then

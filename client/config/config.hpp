@@ -107,7 +107,7 @@ struct SnapshotData {
 // file confidants_file (default community_bootstrap.txt, shipped with the community packages) in the
 // folder of config.ini; no file: off, as with the official configuration. enabled=false turns it off whatever the list.
 // Read again by the config observer.
-constexpr size_t kCommunityStallMinutesDefault = 10;
+constexpr size_t kCommunityStallMinutesDefault = 20;
 extern const char* const kCommunityBootstrapFile;  // "community_bootstrap.txt"
 
 struct CommunityBootstrapData {
