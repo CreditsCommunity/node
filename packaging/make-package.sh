@@ -114,13 +114,13 @@ Differences from the official package:
 - The executor listens on 127.0.0.1 only (contract.executor.host in settings.properties
   changes it). Keep port 9080 closed to other hosts anyway.
 - The node itself: same protocol and database format by default, new opt-in storage options,
-  fixes and a state digest in the log.
+  fixes and a state digest in the log. What changes from the official node:
+  https://github.com/CreditsCommunity/node/blob/master/docs/differences.md
 - community_bootstrap.txt: the keys of the mainnet nodes that run the community node. With it the
   node arms the community bootstrap fallback: if every official node stops and no block comes for
-  10 minutes, more than half of these nodes may restart the network (the log says "COMMUNITY
-  BOOTSTRAP: fallback armed" at the start). The set-up asks; [community_bootstrap] enabled=false
-  in config.ini turns it off. A folder without the file (an official one) keeps it off. What changes from the official node:
-  https://github.com/CreditsCommunity/node/blob/master/docs/differences.md
+  10 minutes, more than half of these nodes (and at least 4) may restart the network (the log says
+  "COMMUNITY BOOTSTRAP: fallback armed" at the start). The set-up asks; [community_bootstrap]
+  enabled=false in config.ini turns it off. A folder without the file (an official one) keeps it off.
 
 Changing the block database (db_backend)
 - The node recognises the format of an existing db/ folder. If config.ini asks for another one, it

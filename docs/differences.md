@@ -214,8 +214,10 @@ So, without any setting:
   with one that sets neither `enabled=false` nor `confidants=`, it is on as soon as the folder holds
   the package's `community_bootstrap.txt` (a package extracted over the folder, a new folder made
   from the package as docs/quick-start.md says, or the file copied with the node; the Docker
-  entrypoint copies the image's list at every start). Each release brings its list: do not edit
-  the file, set `confidants=` for a list of your own;
+  entrypoint copies the image's list at every start). A package extracted over the folder also
+  replaces `config.ini`, so `enabled=false` is lost with every other setting: run the set-up
+  again. Each release brings its list: do not edit the file, set `confidants=` for a list of your
+  own;
 - a folder without the file, such as an official folder where only the node binary was replaced,
   keeps the fallback **off**: the official `config.ini` behaves as before;
 - `enabled=false` turns it off, whatever the file. The guided set-up asks ("Arm the community
@@ -223,7 +225,19 @@ So, without any setting:
   sets it at every start.
 
 At its start the node logs one line: `COMMUNITY BOOTSTRAP: fallback armed, <n> keys from <file or
-config.ini>, wait <m> min ...`, or `COMMUNITY BOOTSTRAP: fallback off (<why>)`.
+config.ini>, wait <m> min ...` (with the restart rule: more than half of the list and a table of
+at least 4 keys), or `COMMUNITY BOOTSTRAP: fallback off (<why>)`, for example `(no valid key in
+<file>)`. With fewer than 4 valid keys it also warns that the fallback, armed, can never restart
+the network while the initial confidants are stopped. The node reads `config.ini` again every
+`observer_wait_time` (5 minutes by default), and the list file with it: adding, changing or
+removing `community_bootstrap.txt`, or changing the section, arms or disarms the fallback within
+that time, without a restart (the start-up line is not repeated).
+
+**The list is reviewed at every release** (rule of 2026-11-28): the nodes that announce the
+community version then, each with the stake to sign a round (at least 50,000 CS; the current ones
+have about 500,000), checked against recent trusted seats. A listed node whose stake ends or that
+no longer signs is dropped. Known at the first list: the delegation of `6ZW39KmR` ends on
+2026-12-29 and `KjLas6H5` rarely signs a round.
 
 Until the community packages ship the file (release 4.2.532-community.20 and before), the option
 was off unless `confidants` listed keys, and `stall_minutes` defaulted to 30: a `config.ini` that
