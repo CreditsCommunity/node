@@ -3771,15 +3771,29 @@ if [ "$COMMUNITY_BOOTSTRAP" = default ]; then
     for i in $(seq 1 "$NODES"); do
         alt_node "$i" && continue
         armed=$(grep -ac "COMMUNITY BOOTSTRAP: fallback armed, [0-9]* keys from [^ ]*community_bootstrap.txt.*, wait $COMMUNITY_STALL_DEFAULT min" "$WORK/n$i/node.log" || true)
-        [ "$armed" -gt 0 ] || { grep -a 'COMMUNITY BOOTSTRAP: fallback' "$WORK/n$i/node.log" | head -2; echo "FAIL: n$i did not log the fallback armed from community_bootstrap.txt"; exit 1; }
+        [ "$armed" -gt 0 ] || { grep -a 'COMMUNITY BOOTSTRAP: fallback' "$WORK/n$i/node.log" | head -2 || true; echo "FAIL: n$i did not log the fallback armed from community_bootstrap.txt"; exit 1; }
     done
     echo "community bootstrap: $(grep -a 'COMMUNITY BOOTSTRAP: fallback armed' "$WORK"/n*/node.log | head -1 | sed -E 's/.*(COMMUNITY BOOTSTRAP: fallback armed, [0-9]+ keys)[^,]*(, wait [0-9]+ min).*/\1\2/') on every node of this build"
 fi
-# the community bootstrap fallback in a network that never lost its official nodes: never used
+# the community bootstrap fallback in a network that never lost its official nodes: never used once
+# the network has blocks. A network whose regular start never succeeded (no node stored block 1, e.g.
+# 49 mixed nodes where the late official confidants are neighbours of almost no one) may be started
+# by it: a node may act only before it stored any block
 if { [ "$COMMUNITY_BOOTSTRAP" = config ] || [ "$COMMUNITY_BOOTSTRAP" = default ]; } && [ "$OFFICIAL_STOP_AT" -eq 0 ] && [ "$OFFICIAL_PARTITION_AT" -eq 0 ]; then
     used=$(grep -alE 'COMMUNITY BOOTSTRAP: (starting|taking)' "$WORK"/n*/node.log 2>/dev/null | sed -E 's#.*/(n[0-9]+)/node.log#\1#' | tr '\n' ' ' || true)
-    [ -z "$used" ] || { grep -ah 'COMMUNITY BOOTSTRAP' "$WORK"/n*/node.log | head -5; echo "FAIL: the community bootstrap acted on $used"; exit 1; }
-    echo "community bootstrap: never used ($(grep -ah 'NODE> Bootstrap on' "$WORK"/n*/node.log | wc -l) regular bootstrap lines on all nodes)"
+    if [ -z "$used" ]; then
+        echo "community bootstrap: never used ($(grep -ah 'NODE> Bootstrap on' "$WORK"/n*/node.log | wc -l) regular bootstrap lines on all nodes)"
+    else
+        # per node that acted: was a block stored before its first start or take of a community table?
+        late=""
+        for n in $used; do
+            before=$(awk '/COMMUNITY BOOTSTRAP: (starting|taking)/ { exit } /Last written sequence = [1-9]/ { print "yes"; exit }' "$WORK/$n/node.log" || true)
+            [ -z "$before" ] || late="$late$n "
+        done
+        grep -aEh 'COMMUNITY BOOTSTRAP: (starting|taking)' "$WORK"/n*/node.log | head -3 || true
+        [ -z "$late" ] || { echo "FAIL: the community bootstrap acted on ${late}after the network had blocks, with no official node stopped"; exit 1; }
+        echo "community bootstrap: started a network whose regular start never succeeded, on $used(no block stored before)"
+    fi
 fi
 if [ "$OFFICIAL_PARTITION_AT" -gt 0 ]; then
     held_end=$(part_held_nodes)
