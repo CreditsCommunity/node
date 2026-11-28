@@ -500,8 +500,8 @@ consensus rules.
   announce the same p2p port (the default 9500 or 9510, forwarded to one of them only) are recorded
   by their peers at the same address, and the dials meant for the second reach the first. The
   official p2p takes the answer under the id that answers: the answering node gets a second
-  connection with each official peer, which both ends then use for their sends (a hash multimap puts
-  the newest connection first), the old one times out unused 10 s later, and the official
+  connection with each official peer, which both ends then use for their sends (libstdc++'s hash
+  multimap puts the newest connection first), the old one times out unused 10 s later, and the official
   `OnConnectionDropped` erases every connection with that peer in the same direction, the new one
   too. The peer is left without a connection it can send on and, with the port it had rewritten for a
   node behind a NAT, cannot dial it again: on mainnet on 2026-11-27 a NAS node lost every connection
