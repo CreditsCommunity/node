@@ -296,9 +296,25 @@ jobs:
           - name: net-outage-new-address
             env: NODES=23 TRUSTED_NODES=7 OUTAGE_NODE=13 OUTAGE_NAT=1 OUTAGE_NEW_ADDRESS=1 OUTAGE_AT=600 OUTAGE_SECONDS=150 OUTAGE_BLIP_AFTER=300 RESTART_AT=0
           # one peer claims rounds far ahead for 15 min: the node logs it, but it is no ROUND LAG and
-          # never a network reset (a quorum of neighbours must confirm the lag)
+          # never a network reset (neither a quorum of neighbours nor the node's own chain confirms
+          # the lag); short ROUND LAG settings, so that a lag would be confirmed within the 15 min
           - name: net-inflated-rounds
-            env: INFLATED_ROUNDS_AT=300 INFLATED_ROUNDS_SECONDS=900 RESTART_AT=0
+            env: INFLATED_ROUNDS_AT=300 INFLATED_ROUNDS_SECONDS=900 RESTART_AT=0 CS_TEST_ROUNDLAG=180,5,120,60,600
+          # a node that receives only a quarter of the rounds and keeps its head by SYNC, its neighbours'
+          # announcements too stale for a quorum (incident of 2026-11-27): its own chain must confirm
+          # the ROUND LAG, the network reset lifts the fault (as a restart did on mainnet) and the node
+          # must follow the rounds again
+          - name: net-round-lag-partial
+            env: NODES=9 TRUSTED_NODES=7 PARTIAL_NODE=9 PARTIAL_AT=300 PARTIAL_PCT=75 RESTART_AT=0 CS_TEST_ROUNDLAG=180,5,120,60,600
+          # the same fault, judged as before the own-chain signal: the node keeps lagging and no ROUND
+          # LAG is confirmed (a reproduction of the blind spot; run it on a build without the signal)
+          - name: net-round-lag-partial-blind
+            env: NODES=9 TRUSTED_NODES=7 PARTIAL_NODE=9 PARTIAL_AT=300 PARTIAL_PCT=75 PARTIAL_EXPECT=lag RESTART_AT=0 CS_TEST_ROUNDLAG=180,5,120,60,600
+            manual: true
+          # a healthy network with short ROUND LAG settings and the restart test (a node catching up
+          # after its restart): no ROUND LAG, no network reset on any node
+          - name: net-round-lag-healthy
+            env: ROUND_LAG_NONE=1 CS_TEST_ROUNDLAG=180,5,120,60,600
           # the network reset of a persistent ROUND LAG (net::Host::Reset) on a live network: n9 resets at
           # blocks 400 and 700 (CS_TEST_RESET_AT_SEQ, test builds only); its neighbours must come back
           # after each reset, and it must keep up and be trusted again for 10 min after the last one

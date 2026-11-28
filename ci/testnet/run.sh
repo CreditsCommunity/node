@@ -281,6 +281,19 @@
 #        random id, sends INFLATED_ROUNDS_NODE (default 3) two messages a second with rounds far ahead
 #        of the network's for INFLATED_ROUNDS_SECONDS (default 900). The node logs the round lag it
 #        claims, but must not see a ROUND LAG in it nor reset its network: one peer is no quorum
+#        PARTIAL_NODE (default 0 = off): that node receives only part of the rounds, as the mainnet node
+#        of 2026-11-27 that got a quarter of the round packages and kept its head by SYNC for 17 hours
+#        with a ROUND LAG never confirmed: from block PARTIAL_AT (default 300) it drops the round tables
+#        of PARTIAL_PCT % of the rounds (default 75; CS_TEST_DROP_ROUNDS, test network builds) until its
+#        next network reset, which lifts the fault as a restart did on mainnet. PARTIAL_EXPECT=reset
+#        (default): the node must confirm a ROUND LAG by its own chain (signal own-chain) and reset its
+#        network; from 60 s after the reset, for PARTIAL_CHECK_MINUTES (default 8), it must follow at
+#        least 90 % of the median rounds with at most 5 lag episodes. PARTIAL_EXPECT=lag (the
+#        behaviour before the own-chain signal): for PARTIAL_LAG_MINUTES (default 15) the node keeps
+#        lagging (fewer than 60 % of the median rounds) and never confirms a ROUND LAG nor resets.
+#        Use short ROUND LAG settings (CS_TEST_ROUNDLAG) so that a reset can come within the run
+#        ROUND_LAG_NONE=1: no node may warn ROUND LAG nor reset its network (a healthy network, the
+#        restart test included: a node catching up after its restart is no lag)
 #
 # Checks: every node writes blocks up to TARGET_SEQ; a node stopped and restarted (quick start
 # from its caches) catches up; all nodes report the same STATE DIGEST at every common sequence.
@@ -424,6 +437,13 @@ RESET_LAST_SEQ=$(echo "$RESET_AT_SEQ" | tr ',' '\n' | sort -n | tail -1)
 INFLATED_ROUNDS_AT=${INFLATED_ROUNDS_AT:-0}
 INFLATED_ROUNDS_NODE=${INFLATED_ROUNDS_NODE:-3}
 INFLATED_ROUNDS_SECONDS=${INFLATED_ROUNDS_SECONDS:-900}
+PARTIAL_NODE=${PARTIAL_NODE:-0}
+PARTIAL_AT=${PARTIAL_AT:-300}
+PARTIAL_PCT=${PARTIAL_PCT:-75}
+PARTIAL_EXPECT=${PARTIAL_EXPECT:-reset}
+PARTIAL_CHECK_MINUTES=${PARTIAL_CHECK_MINUTES:-8}
+PARTIAL_LAG_MINUTES=${PARTIAL_LAG_MINUTES:-15}
+ROUND_LAG_NONE=${ROUND_LAG_NONE:-0}
 JOIN_PRUNED_AT=${JOIN_PRUNED_AT:-0}
 # the joining node is node NODES + 1; it is in nobody's hosts or trusted list
 SNAPSHOT_AT=${SNAPSHOT_AT:-0}
@@ -966,6 +986,7 @@ start_node() {
     (cd "$WORK/n$i" && ulimit -c unlimited \
         && { [ -z "$early_cg" ] || { me=$BASHPID; echo "$me" | sudo tee "$early_cg/cgroup.procs" > /dev/null; } || echo "could not move n$i to its cgroup" >&2; } \
         && { [ "$i" -ne "$RESET_NODE" ] || export CS_TEST_RESET_AT_SEQ="$RESET_AT_SEQ"; } \
+        && { [ "$i" -ne "$PARTIAL_NODE" ] || export CS_TEST_DROP_ROUNDS="$PARTIAL_AT,$PARTIAL_PCT"; } \
         && exec "$bin" --db-path db --config-file config.ini ${!extra_var:-} </dev/null >> stdout.log 2>&1) &
     PIDS[$i]=$!
     # a slow or faulty node runs in its own cgroup: a CPU quota for a slow one, and its packets are
@@ -1256,6 +1277,8 @@ blip_end=0
 INFLATED_PID=
 inflated_from=""          # node.log time when inflated_rounds.py started
 reset_seen=0              # RESET_NODE: when it had stored the last block of RESET_AT_SEQ (epoch s)
+partial_from=0            # PARTIAL_NODE: when it passed PARTIAL_AT (epoch s)
+partial_lifted=0          # PARTIAL_NODE: when its network reset lifted the fault (epoch s)
 reset_seen_stamp=""
 snapshot_done=0
 storage_switched=0
@@ -1941,6 +1964,14 @@ while :; do
         reset_seen_stamp=$(date '+%F %T')
         echo "reset: n$RESET_NODE is past block $RESET_LAST_SEQ (its last network reset) at sequence $min"
     fi
+    if [ "$PARTIAL_NODE" -gt 0 ] && [ "$partial_from" -eq 0 ] && [ "$(seq_of "$PARTIAL_NODE")" -ge "$PARTIAL_AT" ] 2>/dev/null; then
+        partial_from=$(date +%s)
+        echo "partial reception: n$PARTIAL_NODE is past block $PARTIAL_AT and drops the round tables of $PARTIAL_PCT % of the rounds, at sequence $min"
+    fi
+    if [ "$PARTIAL_NODE" -gt 0 ] && [ "$partial_lifted" -eq 0 ] && grep -aq 'test fault lifted' "$WORK/n$PARTIAL_NODE/node.log" 2>/dev/null; then
+        partial_lifted=$(date +%s)
+        echo "partial reception: n$PARTIAL_NODE reset its network (ROUND LAG) and the fault is lifted, at sequence $min"
+    fi
     if [ "$INFLATED_ROUNDS_AT" -gt 0 ] && [ -z "$INFLATED_PID" ] && [ "$min" -ge "$INFLATED_ROUNDS_AT" ]; then
         inflated_from=$(date '+%F %T')
         echo "inflated rounds: one peer sends n$INFLATED_ROUNDS_NODE messages of rounds from $((min + 100000)) on for $INFLATED_ROUNDS_SECONDS s, from sequence $min"
@@ -2464,7 +2495,10 @@ PY
         && { [ "$OUTAGE_NODE" -eq 0 ] || { [ "$outage_end" -gt 0 ] && [ "$(date +%s)" -ge $((outage_end + REJOIN_MINUTES * 60)) ] \
                 && { [ "$OUTAGE_BLIP_AFTER" -eq 0 ] || { [ "$blip_end" -gt 0 ] && [ "$(date +%s)" -ge $((blip_end + REJOIN_MINUTES * 60)) ]; }; }; }; } \
         && { [ "$INFLATED_ROUNDS_AT" -eq 0 ] || { [ -n "$INFLATED_PID" ] && ! kill -0 "$INFLATED_PID" 2>/dev/null; }; } \
-        && { [ "$RESET_NODE" -eq 0 ] || { [ "$reset_seen" -gt 0 ] && [ "$(date +%s)" -ge $((reset_seen + RESET_CHECK_MINUTES * 60)) ]; }; }; then break; fi
+        && { [ "$RESET_NODE" -eq 0 ] || { [ "$reset_seen" -gt 0 ] && [ "$(date +%s)" -ge $((reset_seen + RESET_CHECK_MINUTES * 60)) ]; }; } \
+        && { [ "$PARTIAL_NODE" -eq 0 ] \
+             || { [ "$PARTIAL_EXPECT" = reset ] && [ "$partial_lifted" -gt 0 ] && [ "$(date +%s)" -ge $((partial_lifted + 60 + PARTIAL_CHECK_MINUTES * 60 + 10)) ]; } \
+             || { [ "$PARTIAL_EXPECT" != reset ] && [ "$partial_from" -gt 0 ] && [ "$(date +%s)" -ge $((partial_from + PARTIAL_LAG_MINUTES * 60)) ]; }; }; then break; fi
     if [ "$(date +%s)" -ge "$deadline" ]; then
         [ "$OFFICIAL_PARTITION_AT" -eq 0 ] || reorg_report
         [ -z "$rediscovery_fail" ] || echo "REDISCOVERY: $rediscovery_fail"
@@ -2621,6 +2655,112 @@ PY
     [ "$lag_status" -eq 0 ] || { echo "FAIL: n$RESET_NODE did not reset its network sessions and recover as expected"; exit 1; }
 fi
 
+# PARTIAL_NODE: a node that receives part of the rounds; with the own-chain signal it confirms the
+# ROUND LAG, resets its network and follows the rounds again (PARTIAL_EXPECT=reset), without it the lag
+# is never confirmed (PARTIAL_EXPECT=lag)
+if [ "$PARTIAL_NODE" -gt 0 ]; then
+    partial_status=0
+    python3 - "$WORK" "$NODES" "$PARTIAL_NODE" "$PARTIAL_AT" "$PARTIAL_EXPECT" "$PARTIAL_CHECK_MINUTES" "$PARTIAL_LAG_MINUTES" <<'PY' || partial_status=$?
+import re, sys
+import datetime
+work, nodes, x, at, expect = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), int(sys.argv[4]), sys.argv[5]
+check_min, lag_min = int(sys.argv[6]), int(sys.argv[7])
+def stamp(line):
+    return line[1:20]
+def plus(st, seconds):
+    t = datetime.datetime.strptime(st, "%Y-%m-%d %H:%M:%S") + datetime.timedelta(seconds=seconds)
+    return t.strftime("%Y-%m-%d %H:%M:%S")
+lines = open(f"{work}/n{x}/node.log", errors="replace").read().splitlines()
+start = None
+for l in lines:
+    m = re.search(r"Last written sequence = ([0-9']+)", l)
+    if m and int(m.group(1).replace("'", "")) >= at:
+        start = stamp(l)
+        break
+problems = []
+if start is None:
+    print(f"PARTIAL RESULT: n{x} never reached block {at}")
+    sys.exit(1)
+resets = [stamp(l) for l in lines if "TRANSPORT> network reset" in l]
+warnings = [l for l in lines if "ROUND LAG:" in l and "test " not in l]
+lifted = [stamp(l) for l in lines if "test fault lifted" in l]
+signals = sorted({m.group(1) for l in warnings for m in [re.search(r"signal: ([a-z+-]+)", l)] if m})
+def span(a, b):
+    # rounds of the node and the median of the others, lag episodes and blocks by SYNC of the node, in [a, b)
+    rounds, episodes, synced = 0, set(), 0
+    for l in lines:
+        st = stamp(l)
+        if st < a or st >= b:
+            continue
+        if "=====" in l and " R-" in l:
+            rounds += 1
+        m = re.search(r"detect round lag \(global (\d+), local (\d+)[;)]", l)
+        if m:
+            episodes.add(m.group(2))
+        synced += 1 if "no round table to add trusted to pool" in l else 0
+    others = []
+    for i in range(1, nodes + 1):
+        if i == x:
+            continue
+        n = 0
+        for l in open(f"{work}/n{i}/node.log", errors="replace"):
+            if a <= l[1:20] < b and "=====" in l and " R-" in l:
+                n += 1
+        others.append(n)
+    others.sort()
+    return rounds, (others[len(others) // 2] if others else 0), len(episodes), synced
+first_lag = warnings[0] if warnings else ""
+fault_end = resets[0] if resets else "9999"
+r, med, ep, syn = span(plus(start, 60), fault_end)
+print(f"PARTIAL: n{x} from block {at} ({start}) to {'its first network reset ' + fault_end if resets else 'the end'}: "
+      f"{r} rounds against a median of {med}, {ep} lag episodes, {syn} rounds without a round table (block by SYNC)")
+print(f"PARTIAL: {len(warnings)} ROUND LAG warning(s), signal(s) {', '.join(signals) or '-'}, {len(resets)} network reset(s) at {', '.join(resets) or '-'}")
+if first_lag:
+    print(f"PARTIAL: first warning: {first_lag[first_lag.find('ROUND LAG:'):]}")
+if ep < 10:
+    problems.append(f"only {ep} lag episodes while the fault was on: the fault did not make the node lag")
+if expect == "reset":
+    if not resets or not lifted:
+        problems.append("no network reset: the partial reception was never confirmed as a ROUND LAG")
+    else:
+        if not any("own-chain" in s for s in signals):
+            problems.append(f"the ROUND LAG was confirmed by {', '.join(signals) or 'nothing'}, not by the node's own chain")
+        since = plus(lifted[0], 60)
+        r2, med2, ep2, _ = span(since, plus(since, check_min * 60))
+        print(f"PARTIAL: after the reset, from {since} for {check_min} min: {r2} rounds against a median of {med2}, {ep2} lag episodes")
+        if r2 * 10 < med2 * 9:
+            problems.append(f"after the reset {r2} rounds against a median of {med2}")
+        if ep2 > 5:
+            problems.append(f"{ep2} lag episodes after the reset")
+        if r * 10 >= med * 6:
+            problems.append(f"before the reset {r} rounds against a median of {med}: the node did not lag")
+else:
+    r3, med3, ep3, syn3 = span(plus(start, 60), plus(start, lag_min * 60))
+    if resets or warnings:
+        problems.append(f"{len(warnings)} ROUND LAG warning(s) and {len(resets)} reset(s), none expected")
+    if r3 * 10 >= med3 * 6:
+        problems.append(f"{r3} rounds against a median of {med3}: the node did not keep lagging")
+print(f"PARTIAL RESULT: n{x}, expected {expect}: " + ("PASS" if not problems else "PROBLEMS: " + "; ".join(problems)))
+sys.exit(1 if problems else 0)
+PY
+    [ "$partial_status" -eq 0 ] || { echo "FAIL: n$PARTIAL_NODE with a partial reception did not behave as expected ($PARTIAL_EXPECT)"; exit 1; }
+fi
+
+# ROUND_LAG_NONE: a healthy network has no ROUND LAG and no network reset
+if [ "$ROUND_LAG_NONE" = 1 ]; then
+    none_bad=0
+    for i in $(seq 1 "$NODES"); do
+        log="$WORK/n$i/node.log"
+        lag=$(grep -a 'ROUND LAG:' "$log" 2>/dev/null | grep -vc 'test ' || true)
+        resets=$(grep -ac 'TRANSPORT> network reset' "$log" 2>/dev/null || true)
+        episodes=$(grep -ac 'detect round lag' "$log" 2>/dev/null || true)
+        echo "ROUND LAG NONE: n$i: $lag ROUND LAG warning(s), $resets network reset(s), $episodes lag line(s)"
+        [ "$lag" -eq 0 ] && [ "$resets" -eq 0 ] || none_bad=1
+    done
+    [ "$none_bad" -eq 0 ] || { echo "FAIL: a ROUND LAG or a network reset in a healthy network"; exit 1; }
+    echo "ROUND LAG NONE RESULT: PASS (no ROUND LAG, no network reset on $NODES nodes)"
+fi
+
 # INFLATED_ROUNDS_AT: the round lag one peer claimed was seen and logged, never taken for a ROUND LAG
 if [ "$INFLATED_ROUNDS_AT" -gt 0 ]; then
     status=0; wait "$INFLATED_PID" 2>/dev/null || status=$?
@@ -2629,7 +2769,8 @@ if [ "$INFLATED_ROUNDS_AT" -gt 0 ]; then
     log="$WORK/n$INFLATED_ROUNDS_NODE/node.log"
     seen=$(awk -v f="$inflated_from" 'substr($0, 2, 19) >= f' "$log" | grep -ac 'detect round lag' || true)
     unconfirmed=$(awk -v f="$inflated_from" 'substr($0, 2, 19) >= f' "$log" | grep -a 'detect round lag' | grep -ac '; 0 of ' || true)
-    lag=$(grep -ac 'ROUND LAG:' "$log" || true)
+    # the lines of the test settings (CS_TEST_ROUNDLAG) are no warning
+    lag=$(grep -a 'ROUND LAG:' "$log" | grep -vc 'test ' || true)
     resets=$(grep -ac 'TRANSPORT> network reset' "$log" || true)
     echo "INFLATED ROUNDS RESULT: n$INFLATED_ROUNDS_NODE logged $seen lagging round(s) ($unconfirmed with no neighbour ahead), $lag ROUND LAG warning(s), $resets network reset(s)"
     [ "$seen" -ge 10 ] || { echo "FAIL: n$INFLATED_ROUNDS_NODE did not see the inflated rounds (the test sent nothing it read)"; exit 1; }
