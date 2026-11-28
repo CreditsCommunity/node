@@ -514,7 +514,8 @@ private:
     std::atomic<uint64_t> roundsStarted_{0};
     std::atomic<uint64_t> lastStartedRound_{0};
     // CS_TEST_DROP_ROUNDS (test network builds only): the round tables of a share of the rounds are
-    // dropped from block testDropRoundsFrom_ on, until the next network reset
+    // dropped from block testDropRoundsFrom_ on, until the next network reset. Members in every build:
+    // solver and api include this header without CREDITS_TESTNET, Node must have one layout
     std::atomic<int> testDropRoundsPct_{0};
     std::atomic<uint64_t> testDropRoundsFrom_{0};
     std::atomic<uint64_t> testDroppedRounds_{0};

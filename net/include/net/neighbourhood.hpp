@@ -57,7 +57,8 @@ public:
     // CS_TEST_DROP_ROUNDS (test network builds only, see Node::onRoundLagTick): the pongs of most
     // neighbours are lost while the fault lasts, so their announced last blocks go stale as on the
     // mainnet node of 2026-11-27 (16 neighbours, at most 3 of them announcing blocks ahead); the next
-    // network reset lifts it
+    // network reset lifts it. Declared in every build (this class is a member of Transport, whose
+    // header targets without CREDITS_TESTNET include too: one layout for all); does nothing elsewhere
     void testLiftFault();
 
 public signals:

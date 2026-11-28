@@ -26,11 +26,18 @@
 //     network-wide stall), the node was never more than `nearHead` blocks behind its round (not a
 //     catch-up from far behind: start-up, downtime, snapshot), more than half of the blocks stored
 //     came by SYNC and the node started a round for fewer than half of them. Blocks are stored only
-//     with their signatures checked; a peer cannot make the node take them by SYNC instead of from
-//     its rounds without keeping its round packages from it, the very fault this resets for, and
-//     fake round tables only add rounds (no lag) or move the round far ahead (not near the head).
-//   One peer, or a few, sending inflated rounds never make the node lag here, let alone reset its
-//   network;
+//     with their signatures checked, so they are the real chain. A round number in a header alone
+//     confirms nothing. Forged round tables can matter: Node::getRoundTable sets the conveyer round
+//     before it checks the signatures and keeps it when the check fails unless the node was at the
+//     head, so a peer feeding a node already a few blocks behind a forged table some rounds ahead
+//     every few rounds keeps it syncing (an existing weakness of the official code, a denial of
+//     service on its own); with lag episodes that also fires this signal, and the extra cost is
+//     bounded by the reset limits below (2 an hour, backoff to 4 h). The own-chain path still needs
+//     `episodes` lag episodes, i.e. that the node hears later rounds' messages (stage messages of
+//     confidants without a direct connection); a partial reception that loses those too stays
+//     unconfirmed.
+//   One peer, or a few, sending inflated rounds in headers never make the node lag here, let alone
+//   reset its network;
 // - the node lags while the last `window` seconds hold at least `episodes` episodes confirmed by a
 //   quorum, or at least `episodes` episodes while the own-chain signal holds; the lag persists once it
 //   has lagged for `persistAfter` seconds. The lines and the status file say which signal it was;
@@ -61,8 +68,8 @@ struct Settings {
 
 // whether the node is really behind, from what it can check itself: its own last block against
 // the last blocks its neighbours announced (distinct peers)
-// CREDITS_TESTNET builds: "window,episodes,persistAfter,warnEvery,resetEvery" (seconds) from
-// CS_TEST_ROUNDLAG; otherwise, or when malformed, the defaults
+// CREDITS_TESTNET builds: "window,episodes,persistAfter,warnEvery,resetEvery[,nearHead]" (seconds,
+// nearHead in blocks) from CS_TEST_ROUNDLAG; otherwise, or when malformed, the defaults
 Settings settingsFromText(const char* text);
 
 bool quorumAhead(uint64_t ownLastSeq, const std::vector<uint64_t>& neighbourLastSeqs, size_t* ahead = nullptr);

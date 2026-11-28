@@ -169,15 +169,19 @@ bool Neighbourhood::testPongLost(const cs::PublicKey& sender) {
 }
 
 void Neighbourhood::testLiftFault() {
+#ifdef CREDITS_TESTNET
     std::lock_guard tl(testMutex_);
     testPct_ = 0;
     testLive_.clear();
+#endif
 }
 
 void Neighbourhood::gotPong(const cs::PublicKey& sender, const Packet& pack) {
+#ifdef CREDITS_TESTNET
     if (testPongLost(sender)) {
         return;
     }
+#endif
     cs::Sequence sequence = 0;
     bool result = false;
 

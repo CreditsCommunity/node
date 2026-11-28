@@ -448,9 +448,18 @@ into the plan's BootstrapSignature protocol.
   the blocks it stored came by SYNC and it started a round for fewer than half of them. A node that
   receives a quarter of the round packages and keeps its head by SYNC of a few blocks is a few blocks
   behind at most, too briefly for its neighbours' announcements to make a quorum (mainnet, 2026-11-27:
-  17 hours, never confirmed). Blocks are stored only with their signatures checked, and a peer cannot
-  make the node take them by SYNC rather than from its rounds without keeping its round packages from
-  it, the fault the reset is for; forged round tables only add rounds or move the round far ahead.
+  17 hours, never confirmed). Blocks are stored only with their signatures checked, and a round number
+  in a header confirms nothing. Forged round tables can: the node sets its round from a round table
+  before checking its signatures and keeps it when the check fails unless it was at the head (official
+  code), so a peer feeding a node that is already a few blocks behind a forged table some rounds ahead
+  every few rounds keeps it syncing. That denial of service exists without this change; with it, the
+  node also resets its network, at most 2 times an hour with the backoff below. The own-chain path still
+  needs at least 5 lag episodes, i.e. that the node hears later rounds' messages (the stage messages of
+  confidants without a direct connection); a partial reception that loses those as well stays
+  unconfirmed. Residual risk: a failure of round-package propagation across the whole network while
+  blocks still advance would make every community node reset, each at most 2 times an hour, staggered
+  by its own timing. In `round-lag.json`, `episodes` counts the episodes confirmed by either signal and
+  `unconfirmed` the others (before: by the quorum only); `signal` names the signal.
   When it lags in at least 5 such rounds in 10 minutes, for 10 minutes, it warns `ROUND LAG` with
   what it does about it and rebuilds its network sessions as a restart would (`net::Host::Reset`:
   every connection closed, the routing table looked up again, the neighbours handshaked again): the

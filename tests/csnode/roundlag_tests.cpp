@@ -293,6 +293,9 @@ TEST(RoundLag, TestSettingsFromText) {
     EXPECT_EQ(s.warnEvery, 20);
     EXPECT_EQ(s.resetEvery, 45);
     const Settings defaults;
+    EXPECT_EQ(s.nearHead, defaults.nearHead);
+    EXPECT_EQ(cs::roundlag::settingsFromText("60,3,30,20,45,30").nearHead, 30u);
+    EXPECT_EQ(cs::roundlag::settingsFromText("60,3,30,20,45,0").nearHead, defaults.nearHead);
     for (const char* bad : {"", "60,3,30", "60,0,30,20,45", "a,b,c,d,e", "-1,3,30,20,45"}) {
         const auto d = cs::roundlag::settingsFromText(bad);
         EXPECT_EQ(d.window, defaults.window) << bad;

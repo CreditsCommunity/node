@@ -151,8 +151,9 @@ Settings settingsFromText(const char* text) {
     if (text == nullptr) {
         return s;
     }
-    long long v[5] = {0, 0, 0, 0, 0};
-    if (std::sscanf(text, "%lld,%lld,%lld,%lld,%lld", &v[0], &v[1], &v[2], &v[3], &v[4]) != 5) {
+    long long v[6] = {0, 0, 0, 0, 0, static_cast<long long>(s.nearHead)};
+    const int n = std::sscanf(text, "%lld,%lld,%lld,%lld,%lld,%lld", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5]);
+    if (n != 5 && n != 6) {
         return s;
     }
     for (const auto x : v) {
@@ -160,6 +161,7 @@ Settings settingsFromText(const char* text) {
             return Settings{};
         }
     }
+    s.nearHead = static_cast<uint64_t>(v[5]);
     s.window = v[0];
     s.episodes = static_cast<size_t>(v[1]);
     s.persistAfter = v[2];
