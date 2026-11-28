@@ -2761,7 +2761,8 @@ print(f"SAME PORT: peers that could not dial n{x}: "
 print("SAME PORT: dials answered by another id: "
       + (", ".join(f"n{i} {c}" for i, c in sorted(answered.items())) or "none"))
 # the harness itself: a second node that never ran tested nothing
-second_ran = any("Last written sequence" in line or "=====" in line for line in lines(f"{work}/n{second}/node.log"))
+second_ran = any("Last written sequence" in line or "=====" in line
+                 for name in ("node.log", "stdout.log") for line in lines(f"{work}/n{second}/{name}"))
 print(f"SAME PORT: n{second} ran: {'yes' if second_ran else 'NO (no node.log progress: the harness failed)'}")
 warn_second = warned(second, "answers at this node's address")
 warn_first = warned(x, "is announced at this node's address")
