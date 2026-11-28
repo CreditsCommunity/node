@@ -1406,8 +1406,9 @@ official_stop() {
             echo "OFFICIAL STOP RESULT: restart after $((first_t - t_kill)) s (first block $first_seq), $((c - s0)) blocks in $OFFICIAL_STOP_MINUTES min"
             # the fallback waits stall_minutes from the node's last progress, just before the stop (the
             # starter's wait with COMMUNITY_STALL_STARTER); 20 s for the last round seen before the kill
+            # (default: always the node's shipped default; COMMUNITY_STALL_STARTER is refused with it)
             local wait_min=$COMMUNITY_STALL_MINUTES
-            [ "$COMMUNITY_STALL_STARTER" -eq 0 ] || wait_min=$COMMUNITY_STALL_STARTER
+            [ "$COMMUNITY_BOOTSTRAP" != config ] || [ "$COMMUNITY_STALL_STARTER" -eq 0 ] || wait_min=$COMMUNITY_STALL_STARTER
             if [ "$COMMUNITY_BOOTSTRAP" != trusted ] && [ $((first_t - t_kill)) -lt $((wait_min * 60 - 20)) ]; then
                 off_fail="${off_fail:+$off_fail; }the community restart came $((first_t - t_kill)) s after the stop, before stall_minutes ($wait_min min)"
             fi
