@@ -42,7 +42,9 @@ lines under the new release.
 
 ## Not released yet
 
-Nothing yet.
+| PR | Change |
+|---|---|
+| #210 | csnode: a refused round package leaves the round where it was. The node moves its round to a round package's round before checking it; the official code left it there when it refused the package (not more trusted than the cached copy, older, or signatures that do not verify at the head of the chain), and a package refused after the signature check stayed in the round package cache and could leave a confirmation behind. The round, the cache and the confirmation are now taken back. Kept as official, because a node catching up depends on them: a package with nothing to check it against still moves the round, and one whose signatures do not verify is still taken when the node is not at the head (now logged `taken unverified`). No consensus change, no new option |
 
 ## community.20.3 — 2026-11-28
 
