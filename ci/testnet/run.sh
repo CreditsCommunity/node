@@ -291,7 +291,10 @@
 #        least 90 % of the median rounds with at most 5 lag episodes. PARTIAL_EXPECT=lag (the
 #        behaviour before the own-chain signal): for PARTIAL_LAG_MINUTES (default 15) the node keeps
 #        lagging (fewer than 60 % of the median rounds) and never confirms a ROUND LAG nor resets.
-#        Use short ROUND LAG settings (CS_TEST_ROUNDLAG) so that a reset can come within the run
+#        Use short ROUND LAG settings (CS_TEST_ROUNDLAG) so that a reset can come within the run, and
+#        CS_TEST_STAGE_BROADCAST=1 (test network builds: stage messages always take the broadcast path,
+#        as between mainnet confidants without a direct connection) so that the node hears the later
+#        rounds' messages as on mainnet; in a small test network it otherwise never does (no lag episode)
 #        ROUND_LAG_NONE=1: no node may warn ROUND LAG nor reset its network (a healthy network, the
 #        restart test included: a node catching up after its restart is no lag)
 #
@@ -2717,8 +2720,8 @@ print(f"PARTIAL: n{x} from block {at} ({start}) to {'its first network reset ' +
 print(f"PARTIAL: {len(warnings)} ROUND LAG warning(s), signal(s) {', '.join(signals) or '-'}, {len(resets)} network reset(s) at {', '.join(resets) or '-'}")
 if first_lag:
     print(f"PARTIAL: first warning: {first_lag[first_lag.find('ROUND LAG:'):]}")
-if ep < 10:
-    problems.append(f"only {ep} lag episodes while the fault was on: the fault did not make the node lag")
+if syn < 10:
+    problems.append(f"only {syn} rounds without a round table while the fault was on: the fault did not act")
 if expect == "reset":
     if not resets or not lifted:
         problems.append("no network reset: the partial reception was never confirmed as a ROUND LAG")
@@ -2736,6 +2739,7 @@ if expect == "reset":
             problems.append(f"before the reset {r} rounds against a median of {med}: the node did not lag")
 else:
     r3, med3, ep3, syn3 = span(plus(start, 60), plus(start, lag_min * 60))
+    print(f"PARTIAL: for {lag_min} min from {plus(start, 60)}: {r3} rounds against a median of {med3}, {ep3} lag episodes, {syn3} rounds without a round table")
     if resets or warnings:
         problems.append(f"{len(warnings)} ROUND LAG warning(s) and {len(resets)} reset(s), none expected")
     if r3 * 10 >= med3 * 6:
