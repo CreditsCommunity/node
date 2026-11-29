@@ -303,9 +303,12 @@
 #        BADSIGS_NODE (default 0 = off): from block BADSIGS_AT (default 200) the round packages of
 #        BADSIGS_PCT % of the rounds (default 10; every copy) fail that node's signature check
 #        (CS_TEST_BAD_ROUND_SIGS, test network builds), as a forged package or a stale confirmation
-#        would. As a trusted node it is at the head and refuses them; it must log at least 5 refused
-#        rounds, start a round again at most 3 rounds after a refused one (median; 90th percentile at
-#        most 5) and follow at least 70 % of the median rounds of the others
+#        would. As a trusted node it is at the head and refuses them (a confidant that refuses misses
+#        the round's consensus: the network waits for it as for a silent confidant, and the gray list
+#        then keeps it out of the trusted for 1000 rounds, so a run sees one or two refusals); as a
+#        normal node it takes them unverified. It must refuse at least once, start a round again at
+#        most 3 rounds after each refused one, within 2 s of the other nodes starting that round, and
+#        follow at least 90 % of the median rounds of the others
 #        PARTIAL_NODE (default 0 = off): that node receives only part of the rounds, as the mainnet node
 #        of 2026-11-27 that got a quarter of the round packages and kept its head by SYNC for 17 hours
 #        with a ROUND LAG never confirmed: from block PARTIAL_AT (default 300) it drops the round tables
@@ -3016,6 +3019,9 @@ import re, sys
 work, nodes, x, at = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), int(sys.argv[4])
 def stamp(line):
     return line[1:27]
+import datetime
+def ts(st):
+    return datetime.datetime.strptime(st, "%Y-%m-%d %H:%M:%S.%f")
 def header_round(line):
     m = re.search(r"=====+ R-([0-9']+)\.", line)
     return int(m.group(1).replace("'", "")) if m else None
@@ -3040,18 +3046,27 @@ for i, l in enumerate(lines):
     if r is not None:
         headers.append((i, r, stamp(l)))
 refused_rounds = {r for _, r in refused}
+# when each other node started each round
+started = {}
+for i in range(1, nodes + 1):
+    if i == x:
+        continue
+    for l in open(f"{work}/n{i}/node.log", errors="replace"):
+        r = header_round(l)
+        if r is not None:
+            started.setdefault(r, []).append(ts(l[1:27]))
 gaps, times = [], []
 for i, r in refused:
     nxt = next(((j, hr, st) for j, hr, st in headers if j > i and hr > r), None)
     if nxt is None:
         continue
-    if any(r < q <= nxt[1] for q in refused_rounds):
-        continue  # another refused round on the way: not a single refusal
     gaps.append(nxt[1] - r)
-    import datetime
-    t0 = datetime.datetime.strptime(stamp(lines[i]), "%Y-%m-%d %H:%M:%S.%f")
-    t1 = datetime.datetime.strptime(nxt[2], "%Y-%m-%d %H:%M:%S.%f")
-    times.append((t1 - t0).total_seconds())
+    others_t = sorted(started.get(nxt[1], []))
+    if others_t:
+        # behind the network: when this node started round x against the median start of x elsewhere
+        times.append((ts(nxt[2]) - others_t[len(others_t) // 2]).total_seconds())
+    print(f"BADSIGS: refused R-{r} at {stamp(lines[i])}, next round started R-{nxt[1]} at {nxt[2]}"
+          + (f", {times[-1]:+.3f} s from the others' start of it" if others_t else ""))
 def count_rounds(path):
     n = 0
     for l in open(path, errors="replace"):
@@ -3066,16 +3081,18 @@ def pct(v, p):
     return v[min(len(v) - 1, int(len(v) * p))] if v else None
 print(f"BADSIGS: n{x} from {start}: {len(refused_rounds)} refused rounds, {len(refused)} refusal lines, {unverified} taken unverified; "
       f"{mine} rounds against a median of {med}")
-print(f"BADSIGS: rounds from a refused round to the next round started: median {pct(gaps, 0.5)}, p90 {pct(gaps, 0.9)}, max {gaps[-1] if gaps else None} "
-      f"({len(gaps)} single refusals); seconds: median {pct(times, 0.5)}, p90 {pct(times, 0.9)}, max {times[-1] if times else None}")
+print(f"BADSIGS: rounds from a refused round to the next round started: max {gaps[-1] if gaps else None}; "
+      f"seconds behind the others at that round: max {times[-1] if times else None}")
 problems = []
-if len(refused_rounds) < 5:
-    problems.append(f"only {len(refused_rounds)} refused rounds: the fault did not reach the head path")
-if gaps and pct(gaps, 0.5) > 3:
-    problems.append(f"median recovery {pct(gaps, 0.5)} rounds")
-if gaps and pct(gaps, 0.9) > 5:
-    problems.append(f"90th percentile recovery {pct(gaps, 0.9)} rounds")
-if mine * 10 < med * 7:
+if not refused_rounds:
+    problems.append("no refused round: the fault did not reach the head path (the node was never trusted)")
+if unverified < 10:
+    problems.append(f"only {unverified} packages taken unverified: the fault did not act on the node as a normal node")
+if gaps and gaps[-1] > 3:
+    problems.append(f"back {gaps[-1]} rounds after a refused one")
+if times and times[-1] > 2:
+    problems.append(f"{times[-1]:.1f} s behind the other nodes after a refused round")
+if mine * 10 < med * 9:
     problems.append(f"{mine} rounds against a median of {med}")
 print(f"BADSIGS RESULT: n{x}: " + ("PASS" if not problems else "PROBLEMS: " + "; ".join(problems)))
 sys.exit(1 if problems else 0)
