@@ -107,7 +107,7 @@ jobs sometimes end "cancelled" because a runner was not acquired: rerun them.
   no `160000` entry unless the PR is meant to bump that submodule.
 - Never delete branches after a merge.
 - `git submodule update --init` resets submodules to the pinned commits; `p2p` is pinned to a commit
-  of its `community/p9` branch, not its `master`.
+  of its `master` branch (before November 2026 it was `community/p9`, now merged into `master`).
 
 ## Other pitfalls
 
