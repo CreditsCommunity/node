@@ -91,6 +91,13 @@ void cs::ConveyerBase::setRound(cs::RoundNumber round) {
     }
 }
 
+void cs::ConveyerBase::restoreRound(cs::RoundNumber round) {
+    if (round < currentRoundNumber()) {
+        csdebug() << csname() << "round " << currentRoundNumber() << " back to " << round;
+        changeRound(round);
+    }
+}
+
 cs::ConveyerBase::~ConveyerBase() = default;
 
 void cs::ConveyerBase::addTransaction(const csdb::Transaction& transaction) {

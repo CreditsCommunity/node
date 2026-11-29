@@ -607,6 +607,27 @@ consensus rules.
   endpoint, it stays out, as in the official code, until the pinger evicts that entry (three
   unanswered pings), and comes back at its next ping (about 24 s + 180 s at most). Nothing else
   changes on the wire, and there is no new option.
+- **A refused round package leaves no trace.** The official node moves its round to a round
+  package's round as soon as it has parsed it, before it checks the package. When it then refuses a
+  copy that is not more trusted than the cached one, or an older one, the round stayed moved; this
+  node takes it back (`round package R-<n> refused (<reason>): round back to R-<m>`). A package whose
+  signatures do not verify is refused when the node is at the head of its chain, which is the state of
+  every trusted node each round (a confidant stores its block of the round before the next round's
+  package arrives); the official node left that package in the round package cache, where it could
+  shadow the genuine package of its round (a node at that round with a full-stake package cached
+  drops the others), and could leave a confirmation of its round behind. This node takes the cache
+  and the confirmation back (`round package R-<n> refused (its signatures do not verify at the head
+  ...)`, once per round, the copies from other neighbours at debug level) and leaves the round where
+  the official node leaves it: the next packages then pass as there, and the node is back within
+  about two rounds; taking the round back would make a node that is not syncing drop every package
+  two or more rounds ahead for 10 s. What a node accepts is unchanged. Two official rules are kept,
+  because a node catching up depends on them: a package with nothing to check it against (the node
+  missed the previous package and lacks its block) still moves the round, and a package whose
+  signatures do not verify is still taken when the node is not at the head, the steady state of a
+  node that is not trusted (round R, last block R-1) and of a node catching up, whose confirmation of
+  the previous round can be missing or stale (in CI a node whose confirmation held 5 confidants took
+  the genuine package of 7 this way). This node logs such a package (`round package R-<n> taken
+  unverified: ...`).
 - **Smart-contract solver.** Fixed:
   - stale contract locks;
   - executor connections lost between calls;

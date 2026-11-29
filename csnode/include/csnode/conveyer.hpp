@@ -55,6 +55,12 @@ public:
     void setRound(cs::RoundNumber round);
 
     ///
+    /// @brief Takes the round back to a lower one: the round a refused round package moved it from
+    /// (setRound only moves forward). Does nothing when the round is not above it.
+    ///
+    void restoreRound(cs::RoundNumber round);
+
+    ///
     /// @brief Adds transaction to conveyer, start point of conveyer.
     /// @param transaction csdb Transaction, not valid transavtion would not be
     /// sent to network.

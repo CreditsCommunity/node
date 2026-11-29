@@ -31,6 +31,7 @@
 #include <csnode/itervalidator.hpp>
 #include <csnode/blockvalidator.hpp>
 #include <csnode/roundpackage.hpp>
+#include <csnode/roundpackagecheck.hpp>
 #include <csnode/configholder.hpp>
 #include <csnode/eventreport.hpp>
 #include <csnode/utilitymessage.hpp>
@@ -337,6 +338,20 @@ void Node::onRoundLagTick() {
                 }
             }
             std::sort(testResetAt_.begin(), testResetAt_.end(), std::greater<cs::Sequence>());
+        }
+        // CS_TEST_BAD_ROUND_SIGS=from,pct: from block `from` on, the round packages of pct % of the rounds
+        // (every copy) fail the signature check in getRoundTable, as a forged package or a stale
+        // confirmation would, so that CI exercises the refusal at the head (trusted nodes) and the
+        // packages taken unverified (the others)
+        if (const char* text = std::getenv("CS_TEST_BAD_ROUND_SIGS")) {
+            unsigned long long from = 0;
+            int pct = 0;
+            if (std::sscanf(text, "%llu,%d", &from, &pct) == 2 && pct > 0 && pct <= 100) {
+                testBadSigsFrom_ = from;
+                testBadSigsPct_ = pct;
+                cswarning() << "NODE> test fault: the round packages of " << pct << "% of the rounds fail the signature check from block "
+                            << from << " (CS_TEST_BAD_ROUND_SIGS, test network build)";
+            }
         }
         // CS_TEST_DROP_ROUNDS=from,pct: from block `from` on, every round table (all copies, the answers
         // to round requests too) of pct % of the rounds is dropped, as on the mainnet node that got a
@@ -4713,6 +4728,24 @@ void Node::getRoundTable(const uint8_t* data, const size_t size, const cs::Round
 
     rPackage.setSenderNode(sender);
     bool updateRound = false;
+    // setRound above moved the round to the package's round before any check (official). A package
+    // refused by the cache checks below takes the round back; one refused after the signature check
+    // leaves the round as the official node does (the next packages then pass the gate above and the
+    // node is back within about two rounds), but its cache entry and the confirmation of its round are
+    // taken back: they would refuse or shadow the genuine package of that round (roundpackagecheck.hpp)
+    const auto cacheBefore = roundPackageCache_;
+    auto restoreRound = [this, &conveyer, storedRound, rNum](int reasonId, const char* reason) {
+        if (conveyer.currentRoundNumber() > storedRound) {
+            if (refusalLog_.first(rNum, reasonId)) {
+                cslog() << "NODE> round package R-" << WithDelimiters(rNum) << " refused (" << reason << "): round back to R-"
+                        << WithDelimiters(storedRound);
+            }
+            else {
+                csdebug() << "NODE> round package R-" << WithDelimiters(rNum) << " refused again (" << reason << ")";
+            }
+            conveyer.restoreRound(storedRound);
+        }
+    };
     if (currentRoundPackage_.roundTable().round == 0) {//if normal or trusted  node that got RP has probably received a new RP with not full stake
         if (roundPackageCache_.empty()) {
             roundPackageCache_.push_back(rPackage);
@@ -4732,6 +4765,7 @@ void Node::getRoundTable(const uint8_t* data, const size_t size, const cs::Round
                 }
                 else {
                     csdebug() << "Current Roundpackage of " << rNum << " won't be replaced";
+                    restoreRound(1, "not more trusted than the cached one");
                     return;
                 }
             }
@@ -4741,6 +4775,7 @@ void Node::getRoundTable(const uint8_t* data, const size_t size, const cs::Round
                 }
                 else {
                     csdebug() << "Current RoundPackage of " << rNum << " won't be added to cache";
+                    restoreRound(2, "older than the cached one");
                     return;
                 }
             }
@@ -4793,6 +4828,7 @@ void Node::getRoundTable(const uint8_t* data, const size_t size, const cs::Round
             }
             else {
                 csdebug() << "Current RoundPackage of " << rNum << " can't be added to cache";
+                restoreRound(3, "older than the own one");
                 return;
             }
 
@@ -4804,6 +4840,9 @@ void Node::getRoundTable(const uint8_t* data, const size_t size, const cs::Round
 
     cs::Signatures poolSignatures;
     cs::PublicKeys confidants;
+    // the confirmation of the package's round before "Can't find confirmation" below replaced it
+    std::optional<cs::TrustedConfirmation> confBefore;
+    bool confAdded = false;
     // progress for the community bootstrap fallback: a package whose signatures this node checked
     // and accepted; one taken unchecked (a bootstrap round, the first rounds, a node lagging behind)
     // is not, and the blocks it leads to are progress anyway
@@ -4814,6 +4853,8 @@ void Node::getRoundTable(const uint8_t* data, const size_t size, const cs::Round
             auto conf = confirmationList_.find(rPackage.roundTable().round - 1/*getBlockChain().getLastSeq() + 1*/);
             if (!conf.has_value()) {
                 csdebug() << "Can't find confirmation - leave getRoundPackage()";
+                confBefore = confirmationList_.find(rPackage.roundTable().round);
+                confAdded = true;
                 confirmationList_.add(rPackage.roundTable().round, false, rPackage.roundTable().confidants, rPackage.poolMetaInfo().realTrustedMask, rPackage.trustedSignatures());
                 //return;
             }
@@ -4823,6 +4864,10 @@ void Node::getRoundTable(const uint8_t* data, const size_t size, const cs::Round
             if (confidants.empty()) {
                 csdb::Pool tmp = getBlockChain().loadBlock(rPackage.roundTable().round - 1);
                 if (tmp.confidants().empty()) {
+                    // nothing to check the package against: a node that missed the previous package and
+                    // lacks its block, usually one catching up. Official: the round it moved to and the
+                    // confirmation just added stay, the next package is checked against that confirmation;
+                    // a node behind keeps catching up this way, so it is kept
                     csdebug() << "Can't find public keys - leave getRoundPackage()";
                     return;
                 }
@@ -4832,8 +4877,43 @@ void Node::getRoundTable(const uint8_t* data, const size_t size, const cs::Round
             }
 
             signaturesAccepted = receivingSignatures(rPackage, confidants);
-            if (!signaturesAccepted && storedRound == getBlockChain().getLastSeq()) {
+            const auto lastSeq = getBlockChain().getLastSeq();
+#ifdef CREDITS_TESTNET
+            // CS_TEST_BAD_ROUND_SIGS (see onRoundLagTick): every copy of the same rounds fails the check
+            if (const int pct = testBadSigsPct_.load(); signaturesAccepted && pct > 0 && lastSeq >= testBadSigsFrom_.load() &&
+                ((static_cast<uint64_t>(rPackage.roundTable().round) * 0xC2B2AE3D27D4EB4FULL) >> 40) % 100 < static_cast<uint64_t>(pct)) {
+                csdebug() << "NODE> round package R-" << rPackage.roundTable().round << ": signatures failed on purpose (CS_TEST_BAD_ROUND_SIGS)";
+                signaturesAccepted = false;
+            }
+#endif
+            const auto check = cs::roundPackageCheck(signaturesAccepted, storedRound, lastSeq);
+            if (check == cs::RoundPackageCheck::Refused) {
+                roundPackageCache_ = cacheBefore;
+                if (confAdded) {
+                    if (confBefore.has_value()) {
+                        const auto& c = confBefore.value();
+                        confirmationList_.add(rPackage.roundTable().round, c.bigBang, c.confidants, c.mask, c.signatures);
+                    }
+                    else {
+                        confirmationList_.remove(rPackage.roundTable().round);
+                    }
+                }
+                // the round stays at the package's round, as in the official node (see roundpackagecheck.hpp)
+                if (refusalLog_.first(rPackage.roundTable().round, 0)) {
+                    cslog() << "NODE> round package R-" << WithDelimiters(rPackage.roundTable().round)
+                            << " refused (its signatures do not verify at the head, last block #" << WithDelimiters(lastSeq)
+                            << "): cache and confirmation kept as before it";
+                }
+                else {
+                    csdebug() << "NODE> round package R-" << WithDelimiters(rPackage.roundTable().round) << " refused again (signatures)";
+                }
                 return;
+            }
+            if (check == cs::RoundPackageCheck::Unverified) {
+                cslog() << "NODE> round package R-" << WithDelimiters(rPackage.roundTable().round)
+                        << " taken unverified: its signatures do not verify against the confidants of R-"
+                        << WithDelimiters(rPackage.roundTable().round - 1) << " (round R-" << WithDelimiters(storedRound)
+                        << ", last block #" << WithDelimiters(lastSeq) << ")";
             }
         }
         else {

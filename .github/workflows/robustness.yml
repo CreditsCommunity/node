@@ -312,6 +312,10 @@ jobs:
           # must follow the rounds again
           - name: net-round-lag-partial
             env: NODES=9 TRUSTED_NODES=7 PARTIAL_NODE=9 PARTIAL_AT=300 PARTIAL_PCT=75 RESTART_AT=0 CS_TEST_ROUNDLAG=180,5,120,60,600,100 CS_TEST_STAGE_BROADCAST=1
+          # the round packages of 10 % of the rounds fail n3's signature check (test-build hook): as a trusted
+          # node at the head it refuses them, and it must be back in the rounds within about two rounds
+          - name: net-bad-round-sigs
+            env: BADSIGS_NODE=3 BADSIGS_AT=200 BADSIGS_PCT=10 RESTART_AT=0
           # the same fault, judged as before the own-chain signal: the node keeps lagging and no ROUND
           # LAG is confirmed (a reproduction of the blind spot; run it on a build without the signal)
           - name: net-round-lag-partial-blind
