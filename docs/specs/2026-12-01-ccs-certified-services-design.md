@@ -183,7 +183,7 @@ For each certified call or message a **record** is made **[owner]**:
 - `H(salt ‖ input)` and `H(salt ‖ output)`;
 - the client's signature over the request (section 7.2), the provider's signature over the whole record, and for deliveries the receiver's signature (section 8.2).
 
-Records are batched (section 8.3): the chain holds one Merkle root per batch, signed by the gateway that anchors it; each record is a leaf. **The client receives its record and inclusion proof as soon as the batch is anchored and keeps them** [proposal]; proving use later needs only the client's own files and the chain, never the provider. The provider's gateway keeps leaves for a period (e.g. 90 days) as a convenience, not as a duty. Never the data. **The salt** is a random 32-byte value per call, known only to the parties [proposal]. Without it, a predictable input (a wallet address, a tax code, a date) could be recovered from its hash by trying every possibility. To prove use later, a party shows the data, the salt and the inclusion proof.
+Records are batched (section 8.3): the chain holds one Merkle root per batch, in a transaction from the anchoring wallet; each record is a leaf. **The client receives its record and inclusion proof as soon as the batch is anchored and keeps them** [proposal]; proving use later needs only the client's own files and the chain, never the provider. The provider's gateway keeps leaves for a period (e.g. 90 days) as a convenience, not as a duty. Never the data. **The salt** is a random 32-byte value per call, known only to the parties [proposal]. Without it, a predictable input (a wallet address, a tax code, a date) could be recovered from its hash by trying every possibility. To prove use later, a party shows the data, the salt and the inclusion proof.
 
 ### 8.2 Delivery to many receivers
 
@@ -196,7 +196,7 @@ For publish-subscribe and streams, certification can cover delivery: each subscr
 ### 8.5 The certification contract
 
 [proposal]
-- **Stateless.** The anchoring call carries root, window, count and the anchoring node's signature, checks their format and stores nothing. The record is the transaction itself, permanent in the chain; contract state never grows. The mailbox works the same way: a request or an answer is a transaction to the contract, read by nodes from blocks.
+- **Stateless.** The anchoring call carries root, window and count, checks their format and stores nothing; the transaction's signature identifies the anchoring wallet. Methods in section 15.2. The record is the transaction itself, permanent in the chain; contract state never grows. The mailbox works the same way: a request or an answer is a transaction to the contract, read by nodes from blocks.
 - **Open to anyone.** Any wallet may anchor; an anchor is worth what its signer is worth. Spam costs the spammer the transaction fee and adds no contract state.
 - **Immutable, no owner.** It holds no money and no state, so a replacement is just a new deployment that the SDK switches to. Deployment on mainnet needs the owner's approval.
 - **Fees.** Anchoring transactions come from the provider's wallet (node wallet or standalone wallet) and are paid in CS. The gateway warns the operator when the wallet runs low and refuses new certified calls when it cannot anchor; uncertified calls continue. The price of a certified service covers its share of anchoring.
@@ -287,10 +287,102 @@ File storage and a database are later services: storage needs periodic proof tha
 - **No wait for the CCS contract** [proposal]: gateway, catalog, certification and SDK are built and tested on our own testnet against a stand-in v1 token with the same transfer interface. The real CCS contract plugs in when it exists.
 - **Release order**: our own testnet first, then the economic simulation (extended to service demand), the legal check, mainnet.
 
-## 15. Left to the builder
+## 15. The contracts
+
+Two contracts, and only two **[proposal, 2026-12-01, at the owner's request for contract details]**. Everything else (catalog, payments, prepaid balances, receipts) lives in gateways or in ordinary CCS transfers. Both are Java contracts on `com.credits.scapi.v3.SmartContract`, work with executor build 1518 (checked with `ci/contracts/executor_harness.py` against 1518 and the community executor) and take arguments only of types the node checks before sending: `String`, `BigDecimal`, `int`, `long`, `boolean`, `byte[]` (`docs/tokens.md`).
+
+| Contract | Holds | Changes after deploy | Who calls it |
+|---|---|---|---|
+| CCS contract | CCS balances, stocks, CS reserve, floor fund, participation ledger, committee | never; replaced only through the committee's exit procedure (CCS draft, section 10) | wallets, community nodes, gateways (getters) |
+| Certification contract | nothing | never; a new version is a new deployment | gateways, wallet-only clients (mailbox) |
+
+### 15.1 CCS contract
+
+The token of the CCS draft, minus the registry and the service payments (section 12). Grouped by purpose; names are illustrative, the builder fixes them.
+
+**Token** (`com.credits.scapi.v1.BasicTokenStandard`, so the wallet and the node's token API already show it; amounts `BigDecimal`):
+
+| Method | Notes |
+|---|---|
+| `getName`, `getSymbol`, `getDecimal`, `totalSupply`, `balanceOf`, `allowance` | getters, free through the API |
+| `transfer(String to, BigDecimal amount)` | the service payment: a provider's gateway recognises it by initiator, `to` and amount; refused while paused and to the contract's own address or the certification contract (CCS there would be stranded) |
+| `transferFrom`, `approve` | ERC-20 semantics, as `samples/contracts/Token.java` |
+| `burn(BigDecimal)` | allowed; fewer CCS in circulation raise the floor |
+| `setFrozen(boolean)` | the interface requires it; always fails. Pausing is the committee's (CCS draft, section 10) |
+
+Amounts are checked as in the template: positive, no more decimals than the token, balances stored at the token's scale.
+
+**Market** (CCS draft, section 6):
+
+| Method | Notes |
+|---|---|
+| `payable(BigDecimal cs, byte[] userData)` | buying: a plain CS transfer to the contract buys CCS from the sale stock at the curve price. `userData` may carry the minimum CCS the buyer accepts (UTF-8 decimal); below it the call fails and the node returns the CS (as `samples/contracts/Counter.java` describes). A conversion fee applies instead of the purchase fee when the initiator is a registered node wallet within its conversion allowance |
+| `sell(BigDecimal ccs, BigDecimal minCs)` | CCS back to the sale stock; the contract pays CS with `sendTransaction` at the higher of curve price and floor value, minus the sell fee, rounded down to an amount a `double` represents exactly |
+| `priceCs()` | getter: CS for one CCS at the current curve point |
+| `quoteBuy(BigDecimal cs)`, `quoteSell(BigDecimal ccs)` | getters for wallets and SDKs |
+| `floorValue()`, `stocks()` | getters: floor fund ÷ CCS in circulation; emission stock, sale stock, reserve, floor fund |
+
+**Provider minimum** (section 6, **[owner: a value in CS at the curve price]**):
+
+| Method | Notes |
+|---|---|
+| `providerMinCs()` | getter: X, a constant fixed at deployment from the simulation |
+| `isProvider(String wallet)` | getter: `balanceOf(wallet) × priceCs() ≥ X` |
+
+Catalog nodes and standalone gateways call `isProvider` instead of computing it themselves, so every implementation applies the same rule and the same X. Two nodes reading at slightly different heights may disagree at the margin; an entry is dropped only after failing two checks in a row [proposal], so a provider near the limit does not flicker in and out.
+
+**Participation** (CCS draft, section 7): `registerNode()`, `submitReport(long period, int chunk, int chunks, String data)`, `confirmReport(long period, String hash)`, `claim(long period)`. Unchanged from the draft. Calls bounded in size; no loop over all nodes.
+
+**Committee** (CCS draft, section 10): vote, confirm seat, approve pause, restore, replace, and in exit mode `exit` and `move`. Unchanged from the draft. A pause stops `transfer`, so service payments stop too; catalog checks (`isProvider`) keep working because getters do.
+
+**Not in the CCS contract any more**: the registry, service prices, registration deposits, the payment split.
+
+### 15.2 Certification contract
+
+Stateless (section 8.5): every method checks its arguments and stores nothing. A record is the transaction itself; whoever holds its id can fetch it from any node with full history, or from the client's own saved copy of the transaction and its block.
+
+| Method | Arguments | Checks | Who |
+|---|---|---|---|
+| `anchor` | `String root` (64 hex chars, SHA-256 Merkle root), `long fromMs`, `long toMs` (the batch window), `int count` (leaves), `int format` (leaf format version) | root well formed, `fromMs ≤ toMs`, `count ≥ 1`, `format` known | any wallet; gateways from the provider's wallet |
+| `request` | `String to` (public key of the chosen catalog node or provider), `String paymentTx` (the CCS transfer that pays it, or empty for a free call), `byte[] payload` (encrypted to `to`) | `to` well formed, payload size ≤ a limit | wallet-only clients (mailbox) |
+| `reply` | `String to` (the client's public key), `String requestTx`, `byte[] payload` (encrypted to `to`) | as above | the node that was asked |
+| `version()`, `limits()` | | | getters: format versions, payload limit |
+| `payable` | | always fails, so CS sent by mistake go back to the sender (minus the fee) | |
+
+**Who signed the anchor.** The transaction's own signature identifies the anchoring wallet (the initiator); no extra signature argument is needed. An anchor counts as long as its transaction succeeded: a failed call (a format check failed) anchors nothing.
+
+**How a record is verified later**, by anyone, with no help from the provider:
+1. take the record, the salt, the data and the inclusion proof the client kept (section 8.1);
+2. recompute `H(salt ‖ input)` and `H(salt ‖ output)` and check they match the record;
+3. hash the record into its leaf and walk the proof to a root;
+4. fetch the anchor transaction by id: target is the certification contract, method `anchor`, same root, succeeded, initiator = the provider's wallet, window contains the record's time;
+5. check the signatures in the record against the client's and provider's keys.
+
+The SDK does all of this in `client.verify(data, salt, proof)`.
+
+**The mailbox, end to end** (section 6, clients without a community node):
+1. The client picks a node from the bootstrap list in its wallet and pays it in CCS with a `transfer`.
+2. It sends `request(to, paymentTx, payload)`: payload encrypted to the node's key, holding the query and a return key.
+3. The node sees the request in a block, checks the payment as for any call (section 7.2), and answers with `reply(clientKey, requestTx, payload)`.
+4. The client's wallet watches the contract for replies addressed to it.
+
+Two client transactions, one node transaction; the node's CS fee for the reply is covered by the price it asks. A request without a valid payment is ignored and costs the sender its fee.
+
+**Sizes and costs.** Each call costs about 0.0175 CS in fees. The payload limit must fit the transaction and argument limits of the node and executor 1518; the probe of open point 2 measures it, and longer answers are split by the builder across several replies.
+
+**Finding the transactions.** A node gateway reads them from its blocks. A standalone gateway and a wallet read them through the public API (a contract's transactions, a transaction by id); the probe of open point 2 confirms which API methods answer this on pruned and full nodes.
+
+### 15.3 Deployment
+
+- **Our testnet first**: the certification contract and a stand-in token with the CCS token interface and `priceCs`, `providerMinCs`, `isProvider` (fixed price), so gateway, SDK and catalog are tested before the real CCS contract exists (section 14).
+- **Mainnet**: the certification contract can be deployed before the CCS contract; anchoring and uncertified services need no CCS. Each deployment needs the owner's approval.
+- **Addresses** are constants in the gateway and the SDK, one list per network. A new certification contract version is added to the list; old ones stay valid for verification forever.
+- **No owner key** in either contract: no admin method, nothing to withdraw, no upgrade path except a new deployment (CCS contract: only through the committee's procedure).
+
+## 16. Left to the builder
 
 - gateway interface and transport details;
 - entry and receipt formats, hash and signature encodings (the node key is ed25519);
 - batch window and size;
-- the certification contract's methods and storage layout;
+- final method names and exact payload limits of both contracts (section 15 fixes what they do);
 - SDK package names and API details beyond section 9.
