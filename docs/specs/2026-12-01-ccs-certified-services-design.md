@@ -108,8 +108,9 @@ CCS has value only if people spend it on something real. Otherwise node operator
 - quality data the node measured itself: availability, response time, failed certifications [proposal].
 
 **Paying for the catalog.** A catalog query is itself a service like any other (section 7): the client picks a community node, pays it, asks. The node that answers keeps the fee **[owner]**. Any community node can serve the catalog, pruned or full.
+- **Your own node is free** **[owner, 2026-12-01: paying yourself makes no sense]**: the operator of a community node already holds the full catalog and queries it locally, with no payment and no transaction. The same holds for calling services that run on one's own node: no payment; certification still possible if wanted, at the cost of the anchoring fee only. Payment applies only when a client asks another party's node. This is also a reason to run a community node.
 
-**Clients without a community node.** A wallet connected to an official node cannot reach the p2p network. Two ways in [proposal, both]:
+**Clients without a community node.** A wallet connected to an official node cannot reach the p2p network. Two ways in, both kept **[owner, 2026-12-01]**:
 - the public API of any community node (address known from a bootstrap list in the wallet);
 - the mailbox: the client writes a request to the certification contract, community nodes watching the contract see it, and the chosen node answers through the contract, encrypted to the client's public key. Slower (two transactions, a few seconds) but needs no community node address.
 
