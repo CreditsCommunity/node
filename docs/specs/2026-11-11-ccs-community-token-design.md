@@ -1,6 +1,7 @@
 # CCS, the Community CS token: design
 
 Status: draft for the owner's approval, 2026-11-11.
+Update 2026-12-01: section 8 (registry and services) and the service-payment rules are replaced by `2026-12-01-ccs-certified-services-design.md`; its section 12 lists what changes here.
 Scope: a token contract on the Credits mainnet, an optional feature of the community node, the community wallet, and an economic simulation.
 
 Decisions are marked in two ways:
