@@ -129,7 +129,8 @@ loop: there, do not act on this healthcheck, or watch `fork-held.json` instead.
 
 A node that keeps missing round packages (`NODE> detect round lag` in many rounds, blocks caught up
 by SYNC, its key gray-listed whenever it is trusted; confirmed by a quorum of its neighbours or by its
-own chain, most blocks by SYNC) warns `ROUND LAG` once it has lasted 10 minutes
+own chain, most blocks by SYNC; never while it catches up from more than 100 blocks behind, as in an
+initial sync) warns `ROUND LAG` once it has lasted 10 minutes
 and rebuilds its network sessions by itself, as a restart would (every connection closed, peers
 looked up again), then 15 minutes later at the earliest, less and less often, at most 2 an hour. While it lasts, `round-lag.json` in the data directory
 has `"persistent": "true"` and the healthcheck reports the container unhealthy; `ROUND LAG over`

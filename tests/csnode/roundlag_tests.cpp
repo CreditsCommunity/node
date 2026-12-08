@@ -52,6 +52,37 @@ TEST(RoundLag, QuorumAhead) {
     EXPECT_FALSE(cs::roundlag::quorumAhead(100, {}));
 }
 
+TEST(RoundLag, CatchingUpFromFarBehind) {
+    // an initial sync: the node at block 1,000,000, its round and its neighbours at 189,000,000
+    std::vector<uint64_t> seqs(16, 189000000);
+    EXPECT_TRUE(cs::roundlag::catchingUp(1000000, 189000000, seqs, 100));
+    // its round alone says so, whatever the neighbours announced
+    EXPECT_TRUE(cs::roundlag::catchingUp(1000000, 189000000, {}, 100));
+    // the neighbours alone say so (a node whose round is still stale), a quorum of them
+    EXPECT_TRUE(cs::roundlag::catchingUp(1000000, 1000001, seqs, 100));
+    EXPECT_FALSE(cs::roundlag::catchingUp(1000000, 1000001, {189000000, 189000000}, 100));
+    // a node that lags a few rounds at the head (2026-11-24: 2-10 rounds) is not catching up
+    std::vector<uint64_t> near(16, 1000010);
+    EXPECT_FALSE(cs::roundlag::catchingUp(1000000, 1000011, near, 100));
+    EXPECT_TRUE(cs::roundlag::quorumAhead(1000000, near));
+    // the limit: nearHead blocks behind is near, one more is far
+    EXPECT_FALSE(cs::roundlag::catchingUp(1000000, 1000100, std::vector<uint64_t>(16, 1000100), 100));
+    EXPECT_TRUE(cs::roundlag::catchingUp(1000000, 1000101, {}, 100));
+    EXPECT_TRUE(cs::roundlag::catchingUp(1000000, 1000000, std::vector<uint64_t>(16, 1000101), 100));
+    // a node ahead of its round or of its neighbours is not behind
+    EXPECT_FALSE(cs::roundlag::catchingUp(1000000, 999000, std::vector<uint64_t>(16, 999000), 100));
+}
+
+TEST(RoundLag, SettingsAreReadBack) {
+    Settings s;
+    s.nearHead = 42;
+    Monitor m(s);
+    EXPECT_EQ(m.settings().nearHead, 42u);
+    s.nearHead = 7;
+    m.setSettings(s);
+    EXPECT_EQ(m.settings().nearHead, 7u);
+}
+
 TEST(RoundLag, OneEpisodePerLocalRound) {
     Monitor m;
     EXPECT_TRUE(m.onLag(1000, 50, "a", true));
