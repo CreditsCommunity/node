@@ -18,7 +18,9 @@
 //   in a packet header is the sender's word only, so episodes count only when something the sender
 //   cannot forge confirms them, one of two signals:
 //   - quorum: when the episode was seen, a quorum of distinct neighbours (at least 3, and more than
-//     half of them) announced a last block at least two above the node's own;
+//     half of them) announced a last block at least two above the node's own, and the node was not
+//     catching up from far behind (see catchingUp: during an initial sync every neighbour is ahead,
+//     and a node far behind gets its blocks by SYNC whatever its network does);
 //   - own chain: over the whole window the node's own chain says it does not follow the rounds (the
 //     2026-11-27 incident: a quarter of the round packages arrived, the head was kept by SYNC of a
 //     few blocks every few seconds and the neighbours' announcements were too stale for a quorum).
@@ -63,7 +65,7 @@ struct Settings {
     int64_t resetEvery = 900;    // after a reset, the next one at the earliest; doubles after each
     int64_t resetMaxInterval = 4 * 3600;  // the doubling stops there
     size_t resetsPerHour = 2;    // never more in the last hour
-    uint64_t nearHead = 100;     // own-chain signal: never further behind its round than this
+    uint64_t nearHead = 100;     // never further behind than this (blocks): the node follows the head
 };
 
 // whether the node is really behind, from what it can check itself: its own last block against
@@ -73,6 +75,13 @@ struct Settings {
 Settings settingsFromText(const char* text);
 
 bool quorumAhead(uint64_t ownLastSeq, const std::vector<uint64_t>& neighbourLastSeqs, size_t* ahead = nullptr);
+
+// whether the node is catching up from far behind (start-up, downtime, an initial sync from block 0):
+// its round is more than `nearHead` above its last block, or a quorum of distinct neighbours (at least
+// 3, and more than half of them) announced a last block more than `nearHead` above its own. A lag
+// episode seen then is not confirmed by the quorum: a network reset does not bring blocks faster
+// than SYNC, and the node is not missing rounds of a chain it follows
+bool catchingUp(uint64_t ownLastSeq, uint64_t ownRound, const std::vector<uint64_t>& neighbourLastSeqs, uint64_t nearHead);
 
 struct Tick {
     bool reset = false;          // rebuild the network sessions now
@@ -85,6 +94,7 @@ class Monitor {
 public:
     explicit Monitor(Settings settings = Settings{});
     void setSettings(const Settings& settings);
+    Settings settings() const;
 
     // a message two or more rounds ahead seen at local round `round` from `sender` (any stable id of
     // the peer); confirmed: quorumAhead held at that moment. nowSeconds: a monotonic clock.

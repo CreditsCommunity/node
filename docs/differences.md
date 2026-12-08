@@ -491,6 +491,9 @@ into the plan's BootstrapSignature protocol.
   counts only if, at that moment, a quorum of distinct neighbours (at least 3 and more than half)
   announced a last block at least two above the node's own: the round number in a packet header is
   the sender's word, and one peer sending inflated rounds must not make the node reset its network.
+  It does not count while the node catches up from far behind, more than 100 blocks below its round
+  or below a quorum of its neighbours (an initial sync from block 0, a long downtime): then every
+  neighbour is ahead, and a network reset would not bring the blocks faster than SYNC does.
   A round also counts when the node's own chain confirms the lag: over the last 10 minutes the chain
   advanced (at least 60 blocks: not a network-wide stall), the node was never more than 100 blocks
   behind its round (not a catch-up from far behind: start-up, downtime, snapshot), more than half of

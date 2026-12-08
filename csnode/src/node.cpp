@@ -3670,7 +3670,11 @@ Node::MessageActions Node::chooseMessageAction(const cs::RoundNumber rNum, const
                     announced.push_back(lastSeq);
                 });
                 size_t ahead = 0;
-                const bool confirmed = cs::roundlag::quorumAhead(blockChain_.getLastSeq(), announced, &ahead);
+                // a node catching up from far behind (an initial sync from block 0, a long downtime) has every
+                // neighbour ahead: that confirms nothing, and a network reset would not bring blocks faster
+                const bool farBehind =
+                    cs::roundlag::catchingUp(blockChain_.getLastSeq(), round, announced, roundLag_.settings().nearHead);
+                const bool confirmed = !farBehind && cs::roundlag::quorumAhead(blockChain_.getLastSeq(), announced, &ahead);
                 const std::string senderId(reinterpret_cast<const char*>(sender.data()), sender.size());
                 if (roundLag_.onLag(now, round, senderId, confirmed)) {
                     cswarning() << "NODE> detect round lag (global " << rNum << ", local " << round << "; " << ahead << " of "

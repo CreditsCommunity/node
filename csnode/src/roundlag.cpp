@@ -40,6 +40,19 @@ bool quorumAhead(uint64_t ownLastSeq, const std::vector<uint64_t>& neighbourLast
     return count >= 3 && 2 * count > neighbourLastSeqs.size();
 }
 
+bool catchingUp(uint64_t ownLastSeq, uint64_t ownRound, const std::vector<uint64_t>& neighbourLastSeqs, uint64_t nearHead) {
+    if (ownRound > ownLastSeq && ownRound - ownLastSeq > nearHead) {
+        return true;
+    }
+    size_t far = 0;
+    for (const auto seq : neighbourLastSeqs) {
+        if (seq > ownLastSeq && seq - ownLastSeq > nearHead) {
+            ++far;
+        }
+    }
+    return far >= 3 && 2 * far > neighbourLastSeqs.size();
+}
+
 Monitor::Monitor(Settings settings)
 : settings_(settings) {
 }
@@ -47,6 +60,11 @@ Monitor::Monitor(Settings settings)
 void Monitor::setSettings(const Settings& settings) {
     std::lock_guard<std::mutex> lock(mutex_);
     settings_ = settings;
+}
+
+Settings Monitor::settings() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return settings_;
 }
 
 void Monitor::pruneLocked(int64_t nowSeconds) const {
