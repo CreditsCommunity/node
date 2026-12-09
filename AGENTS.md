@@ -83,7 +83,8 @@ and macOS builds (`build-platforms.yml`). Also on PRs, by path: `release.yml` (p
 `testnet`. Other workflows run on demand or on test tags (`robustness-*`, `scale-*`, `setup-test-*`,
 `upgrade-test-*`, `mainnet-join-*`, `platform-sync-*`): robustness scenarios, 5 to 61 node networks,
 the guided set-up on the three systems, upgrades from the official node on mainnet data. macOS
-jobs sometimes end "cancelled" because a runner was not acquired: rerun them.
+jobs sometimes end "cancelled" because a runner was not acquired: `rerun-unacquired.yml` reruns
+them (up to twice per run) when no other job failed; rerun by hand only after that.
 
 ## Conventions
 
