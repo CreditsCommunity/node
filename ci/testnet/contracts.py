@@ -231,7 +231,7 @@ def check_getter_annotations(client):
 
 def report_compile_errors(client_for, nodes):
     """With mixed executors (EXECUTOR_JAR_ALT, testnet.yml input executor_ref): SmartContractCompile
-    of a source with two errors (lines 11 and 12) on the even nodes, which run the executor under
+    of a source with two errors (lines 11 and 12) on the even nodes (EXECUTOR_ALT_NODES), which run the executor under
     test. Reported, not checked. An executor with CreditsCommunity/contract-executor#13 returns the
     compiler's errors with their line numbers; the release executor (build 1555 and before) fails
     with "Internal error processing compileSourceCode", and the node then drops and reopens its
@@ -239,7 +239,8 @@ def report_compile_errors(client_for, nodes):
     if not os.environ.get("EXECUTOR_JAR_ALT"):
         return
     broken = COUNTER.replace("value += 1;", "value += missingA;\n        value += missingB;")
-    for i in range(2, nodes + 1, 2):
+    alt = os.environ.get("EXECUTOR_ALT_NODES", "")
+    for i in ([int(n) for n in alt.split(",") if n.strip()] if alt else range(2, nodes + 1, 2)):
         try:
             got = client_for(i).SmartContractCompile(broken)
             lines = [l for l in (got.status.message or "").splitlines() if not l.lstrip().startswith("at ")][:4]
