@@ -24,7 +24,10 @@ mkdir -p "$pkg/ojdkbuild/java-11-openjdk-11.0.4/bin"
 cp "$repo"/packaging/mainnet/{settings.properties,known_hosts.txt,default_confidants.txt,community_bootstrap.txt} "$pkg/"
 cp "$repo/packaging/mainnet/config.ini" "$pkg/config.ini"
 printf '\n[storage]\ncheckpoint_every=100000\nblock_db=lmdb\n' >> "$pkg/config.ini"
-touch "$pkg/contract-executor.jar" "$pkg/sc-api-support.jar"
+touch "$pkg/contract-executor.jar" "$pkg/sc-api-support.jar" "$pkg/contract-executor-core.jar"
+# the executor's @argfile as make-package.sh writes it (jars named relative to the package folder)
+printf 'MODULES="java.base java.sql java.net.http jdk.unsupported"\n' > "$pkg/ojdkbuild/java-11-openjdk-11.0.4/release"
+"$repo/packaging/executor-args.sh" "$pkg/ojdkbuild/java-11-openjdk-11.0.4" > "$pkg/contract-executor.args"
 cat > "$pkg/node" <<'STUB'
 #!/bin/bash
 # --decryptkey: records its arguments and reads the choice and the password as lines from stdin; with
@@ -76,7 +79,10 @@ for f in config.ini settings.properties known_hosts.txt default_confidants.txt c
     [ -e "$d/$f" ] || fail "first start: $f missing"
 done
 [ "$(stat -c %a "$d/keys/NodePrivate.txt")" = 600 ] || fail "private key mode"
-grep -q 'executor_command=/opt/credits/ojdkbuild/java-11-openjdk-11.0.4/bin/java .* -jar /opt/credits/contract-executor.jar' "$d/config.ini" || fail "executor path"
+grep -q '^executor_command=/opt/credits/ojdkbuild/java-11-openjdk-11.0.4/bin/java -Xmx768m .* @/opt/credits/contract-executor.args$' "$d/config.ini" || fail "executor path"
+args=$(docker run --rm --entrypoint cat "$image" /opt/credits/contract-executor.args)
+grep -qx -- '-p /opt/credits/contract-executor-core.jar' <<<"$args" && grep -qx -- '-cp /opt/credits/contract-executor.jar' <<<"$args" \
+    && grep -qx -- '--limit-modules java.base,java.sql,java.net.http' <<<"$args" || { echo "$args"; fail "the image's contract-executor.args"; }
 grep -q '^executor_multi_instance=true' "$d/config.ini" || fail "multi instance"
 grep -q '^prune_keep_blocks=1000' "$d/config.ini" && grep -q '^db_backend=lmdb' "$d/config.ini" || fail "pruned storage"
 [ "$(grep -c '^\[storage\]' "$d/config.ini")" = 1 ] || fail "template [storage] not dropped"
@@ -128,6 +134,17 @@ run "$d" -e CREDITS_SNAPSHOT=off >/dev/null
 [ "$(cat "$d/keys/NodePublic.txt")" = "$key" ] || fail "keys changed"
 grep -q '; operator note' "$d/config.ini" || fail "hand edit lost"
 pass "second start keeps keys and config.ini"
+
+# 2b. a config.ini of an image whose executor ran with -jar gets this image's @argfile, its memory
+# options kept; a command that starts another executor is left alone
+sed -i 's#^executor_command=.*#executor_command=/opt/credits/ojdkbuild/java-11-openjdk-11.0.4/bin/java -Xmx1g -XX:MaxMetaspaceSize=256m -jar /opt/credits/contract-executor.jar#' "$d/config.ini"
+out=$(run "$d" -e CREDITS_SNAPSHOT=off)
+grep -qx 'executor_command=/opt/credits/ojdkbuild/java-11-openjdk-11.0.4/bin/java -Xmx1g -XX:MaxMetaspaceSize=256m @/opt/credits/contract-executor.args' "$d/config.ini" \
+    && grep -q 'executor_command updated' <<<"$out" && grep -q '; operator note' "$d/config.ini" || { grep executor_command "$d/config.ini"; fail "executor_command not migrated"; }
+sed -i 's#^executor_command=.*#executor_command=/data/my-java -jar /data/other/contract-executor.jar#' "$d/config.ini"
+run "$d" -e CREDITS_SNAPSHOT=off >/dev/null
+grep -qx 'executor_command=/data/my-java -jar /data/other/contract-executor.jar' "$d/config.ini" || fail "another executor's command changed"
+pass "executor_command follows the image's executor"
 
 # 3. a pruned node's first start downloads the snapshot (github, the default), then starts
 d=$(newdata 3)

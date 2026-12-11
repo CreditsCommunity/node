@@ -83,6 +83,10 @@ function Current([string]$Section, [string]$Key) {
 # folder) and starts it only if the build the jar reports (its git commit count) is within
 # [executor_commit_min, executor_commit_max] of [api]; otherwise it stops the executor and runs no
 # contract. The official release is build 1518; community builds add fixes on top and count higher.
+# Community builds that ship contract-executor-core.jar run as a Java module with a fixed set of JVM
+# options: java reads them from contract-executor.args, which the set-up makes for the JDK of
+# executor_command, and executor_command ends with @contract-executor.args instead of
+# -jar contract-executor.jar (see Sync-ExecutorLaunch).
 $officialBuild = 1518
 $officialUrl = 'https://github.com/CREDITSCOM/node/releases/download/mainnet-4.2.532.0/Ubuntu20_Mainnet-4.2.532.0.tar.gz'
 $officialShaExecutor = '592510d1586818348c65bea9b443e7f58aa6947113e43aa8906af8426aeef028'
@@ -124,7 +128,14 @@ function Download-Executor([string]$Kind, [string]$Dir) {
             if ($LASTEXITCODE -ne 0) { Write-Host '   The download from GitHub failed.'; return $false }
         }
         $sums = Get-Content -LiteralPath (Join-Path $Dir 'SHA256SUMS')
-        foreach ($f in @('contract-executor.jar', 'sc-api-support.jar')) {
+        # a release that runs as a Java module lists its core jar too
+        $files = @('contract-executor.jar', 'sc-api-support.jar')
+        if ($sums | Where-Object { $_ -match '\s\*?contract-executor-core\.jar$' }) {
+            & curl.exe -fsSL -o (Join-Path $Dir 'contract-executor-core.jar') "$communityUrl/contract-executor-core.jar"
+            if ($LASTEXITCODE -ne 0) { Write-Host '   The download from GitHub failed.'; return $false }
+            $files += 'contract-executor-core.jar'
+        }
+        foreach ($f in $files) {
             $sha = Sha256 (Join-Path $Dir $f)
             if (-not ($sums | Where-Object { $_ -match "^$sha\s+\*?$([regex]::Escape($f))$" })) {
                 Write-Host "   $f does not match the SHA256SUMS of the release."; return $false
@@ -146,6 +157,87 @@ function Download-Executor([string]$Kind, [string]$Dir) {
         }
     }
     return $true
+}
+
+# writes contract-executor.args (the java @argfile of the executor's JVM options, as
+# packaging/executor-args.sh in the node repository) for the JDK of $Java (the java of
+# executor_command), naming the jars with $Prefix (their folder as executor_command names it, empty
+# for this one); $false when the JDK's module list cannot be read
+function Write-ExecutorArgs([string]$Java, [string]$Prefix) {
+    $javaPath = if ([System.IO.Path]::IsPathRooted($Java)) { $Java } else { Join-Path $PSScriptRoot $Java }
+    $jdk = Split-Path -Parent (Split-Path -Parent $javaPath)
+    $modules = @()
+    $release = Join-Path $jdk 'release'
+    if (Test-Path -LiteralPath $release) {
+        foreach ($l in Get-Content -LiteralPath $release) {
+            if ($l -match '^MODULES="(.*)"\s*$') { $modules = $Matches[1] -split '\s+' }
+        }
+    } elseif (Test-Path -LiteralPath $javaPath) {
+        $modules = & $javaPath --list-modules 2>$null | ForEach-Object { ($_ -split '@')[0].Trim() }
+    }
+    $skip = @('jdk.unsupported', 'jdk.aot', 'jdk.internal.vm.compiler', 'jdk.internal.vm.compiler.management')
+    $modules = @($modules | Where-Object { $_ -and $skip -notcontains $_ })
+    if ($modules -notcontains 'java.base') { return $false }
+    $argLines = @('--illegal-access=deny', "--limit-modules $($modules -join ',')", '--add-modules ALL-DEFAULT',
+        '--add-reads com.credits.contract.executor=ALL-UNNAMED', "-p ${Prefix}contract-executor-core.jar",
+        "-cp ${Prefix}contract-executor.jar", '-m com.credits.contract.executor/com.credits.ExecutorApp')
+    $target = "${Prefix}contract-executor.args"
+    if (-not [System.IO.Path]::IsPathRooted($target)) { $target = Join-Path $PSScriptRoot $target }
+    [System.IO.File]::WriteAllText($target, (($argLines -join "`n") + "`n"), (New-Object System.Text.ASCIIEncoding))
+    return $true
+}
+
+# makes executor_command in [api] of the lines start the executor of this folder the way it needs:
+# with @contract-executor.args (made here for the JDK of executor_command) when
+# contract-executor-core.jar is here, with -jar contract-executor.jar otherwise; the java and its
+# other options are kept. A command that starts neither is left alone, with a note. Returns the notes
+function Sync-ExecutorLaunch([System.Collections.Generic.List[string]]$Lines, [string]$Name) {
+    $notes = New-Object System.Collections.Generic.List[string]
+    $in = $false; $idx = -1
+    for ($i = 0; $i -lt $Lines.Count; $i++) {
+        if ($Lines[$i] -match '^\s*\[') { $in = ($Lines[$i] -match '^\s*\[api\]'); continue }
+        if ($in -and $Lines[$i] -match '^\s*executor_command\s*=') { $idx = $i }
+    }
+    if ($idx -lt 0) { return ,$notes }
+    $cmd = ($Lines[$idx] -replace '^\s*executor_command\s*=\s*', '').Trim()
+    if (-not $cmd) { return ,$notes }
+    $t = @($cmd -split '\s+')
+    $prefix = $null
+    for ($k = 1; $k -lt $t.Count; $k++) {
+        if ($t[$k] -eq '-jar' -and $k + 1 -lt $t.Count -and $t[$k + 1] -match '^(.*)contract-executor\.jar$') { $prefix = $Matches[1]; break }
+        if ($t[$k] -match '^@(.*)contract-executor\.args$') { $prefix = $Matches[1]; break }
+    }
+    if ($null -eq $prefix) {
+        if (Test-Path 'contract-executor-core.jar') {
+            $notes.Add("${Name}: executor_command starts neither -jar contract-executor.jar nor @contract-executor.args: it is kept.")
+            $notes.Add('  The executor in this folder runs as a Java module: see contract-executor.args (README-COMMUNITY.txt).')
+        }
+        return ,$notes
+    }
+    $core = "${prefix}contract-executor-core.jar"
+    if (-not [System.IO.Path]::IsPathRooted($core)) { $core = Join-Path $PSScriptRoot $core }
+    if (Test-Path -LiteralPath $core) {
+        if (-not (Write-ExecutorArgs $t[0] $prefix)) {
+            $notes.Add("contract-executor.args could not be written (no module list for the JDK of $($t[0])): executor_command is kept.")
+            return ,$notes
+        }
+        $launch = @("@${prefix}contract-executor.args")
+    } else {
+        $launch = @('-jar', "${prefix}contract-executor.jar")
+    }
+    $new = New-Object System.Collections.Generic.List[string]
+    $new.Add($t[0])
+    for ($k = 1; $k -lt $t.Count; $k++) {
+        if ($t[$k] -eq '-jar' -and $k + 1 -lt $t.Count -and $t[$k + 1] -match 'contract-executor\.jar$') { $new.AddRange([string[]]$launch); $k++; continue }
+        if ($t[$k] -match '^@.*contract-executor\.args$') { $new.AddRange([string[]]$launch); continue }
+        $new.Add($t[$k])
+    }
+    $newCmd = $new -join ' '
+    if ($newCmd -ne $cmd) {
+        $Lines[$idx] = "executor_command=$newCmd"
+        $notes.Add("${Name}: executor_command=$newCmd")
+    }
+    return ,$notes
 }
 
 # key=value in [api] of the lines, added at the end of the section when missing
@@ -321,6 +413,10 @@ if (Current 'api' 'executor_command') {
     Write-Host ("   In this folder: $(Describe-Build $haveBuild); config.ini accepts " + $(if ($curMin) { $curMin } else { '1506' }) + '..' + $(if ($curMax) { $curMax } else { 'any' }) + '.')
     if ($haveBuild -and $supportBuild -and $haveBuild -ne $supportBuild) {
         Write-Host "   sc-api-support.jar is $(Describe-Build $supportBuild): the two jars come from different packages."
+    }
+    $coreBuild = Jar-Build 'contract-executor-core.jar'
+    if ($haveBuild -and $coreBuild -and $haveBuild -ne $coreBuild) {
+        Write-Host "   contract-executor-core.jar is $(Describe-Build $coreBuild): it comes from another package."
     }
     Write-Host '   community: the latest community build, the official one with fixes (code of a contract that never'
     Write-Host '              returns is stopped, tokens of every standard are reported to the API). Contracts give'
@@ -531,10 +627,11 @@ if ($executorChoice -ne 'none') {
     # set-up puts them back without a download), as .bak-<date> otherwise
     function Set-Aside {
         $suffix = if ((Jar-Build 'contract-executor.jar') -eq $officialBuild) { '.official' } else { ".bak-$stamp" }
-        foreach ($f in @('contract-executor.jar', 'sc-api-support.jar')) {
+        foreach ($f in @('contract-executor.jar', 'sc-api-support.jar', 'contract-executor-core.jar')) {
             if (Test-Path $f) { Move-Item -LiteralPath $f -Destination "$f$suffix" -Force }
         }
-        $executorNotes.Add("The previous executor jars are kept as contract-executor.jar$suffix and sc-api-support.jar$suffix.")
+        $coreNote = if (Test-Path "contract-executor-core.jar$suffix") { " (and contract-executor-core.jar$suffix)" } else { '' }
+        $executorNotes.Add("The previous executor jars are kept as contract-executor.jar$suffix and sc-api-support.jar$suffix$coreNote.")
     }
     if ($executorAction -eq 'download') {
         Write-Host ''
@@ -544,6 +641,7 @@ if ($executorChoice -ne 'none') {
         if (Download-Executor $executorChoice $dl) {
             Set-Aside
             Move-Item -LiteralPath (Join-Path $dl 'contract-executor.jar'), (Join-Path $dl 'sc-api-support.jar') -Destination $PSScriptRoot
+            if (Test-Path (Join-Path $dl 'contract-executor-core.jar')) { Move-Item -LiteralPath (Join-Path $dl 'contract-executor-core.jar') -Destination $PSScriptRoot }
             $executorNotes.Add("contract-executor.jar and sc-api-support.jar replaced: $(Describe-Build (Jar-Build 'contract-executor.jar')).")
         } else {
             $executorAction = 'manual'
@@ -555,6 +653,19 @@ if ($executorChoice -ne 'none') {
         Move-Item -LiteralPath 'contract-executor.jar.official' -Destination 'contract-executor.jar'
         Move-Item -LiteralPath 'sc-api-support.jar.official' -Destination 'sc-api-support.jar'
         $executorNotes.Add('The official executor jars are back.')
+    }
+    # executor_command follows the jars now in the folder: an existing install whose command still
+    # runs -jar gets @contract-executor.args once the core jar is here, and back; the package's
+    # pruned template too, for a folder started with --config-file config.pruned.ini
+    foreach ($n in (Sync-ExecutorLaunch $out 'config.ini')) { $executorNotes.Add($n) }
+    if (Test-Path 'config.pruned.ini') {
+        $pruned = New-Object System.Collections.Generic.List[string]
+        foreach ($l in [System.IO.File]::ReadAllLines((Join-Path $PSScriptRoot 'config.pruned.ini'))) { $pruned.Add($l) }
+        $prunedNotes = Sync-ExecutorLaunch $pruned 'config.pruned.ini'
+        if ($prunedNotes.Count -gt 0) {
+            [System.IO.File]::WriteAllLines((Join-Path $PSScriptRoot 'config.pruned.ini'), $pruned, (New-Object System.Text.ASCIIEncoding))
+            foreach ($n in $prunedNotes) { $executorNotes.Add($n) }
+        }
     }
     $build = Jar-Build 'contract-executor.jar'
     if ($build) {
@@ -570,17 +681,19 @@ if ($executorChoice -ne 'none') {
         $executorNotes.Add('')
         $executorNotes.Add("To use the $executorChoice executor, with the node stopped:")
         if ($executorChoice -eq 'community') {
-            $executorNotes.Add('  copy contract-executor.jar and sc-api-support.jar, both, from the csnode folder of the community')
-            $executorNotes.Add("  package (or from $communityUrl/...) into $PSScriptRoot,")
+            $executorNotes.Add('  copy contract-executor.jar and sc-api-support.jar, both, and contract-executor-core.jar when the')
+            $executorNotes.Add("  release has it, from the csnode folder of the community package (or from $communityUrl/...)")
+            $executorNotes.Add("  into $PSScriptRoot,")
         } else {
             $executorNotes.Add('  copy contract-executor.jar and sc-api-support.jar, both, from the official release')
             $executorNotes.Add("  ($officialUrl) into $PSScriptRoot,")
         }
-        $executorNotes.Add('  then run this set-up again: it makes config.ini accept their build (executor_commit_min/max).')
+        $executorNotes.Add('  then run this set-up again: it makes config.ini accept their build (executor_commit_min/max)')
+        $executorNotes.Add('  and start them the way they need (executor_command).')
     }
     $executorNotes.Add('')
     $executorNotes.Add('Updating this folder later: a new node.exe is not enough when its package brings a new executor.')
-    $executorNotes.Add('Copy node.exe, contract-executor.jar and sc-api-support.jar together, then run the set-up again.')
+    $executorNotes.Add('Copy node.exe, contract-executor.jar, sc-api-support.jar and contract-executor-core.jar together, then run the set-up again.')
 }
 
 # the token cache

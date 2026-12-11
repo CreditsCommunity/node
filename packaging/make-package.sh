@@ -3,7 +3,10 @@
 # release (csnode/ with the node, the contract executor, its JDK and the configuration).
 #
 # Usage: make-package.sh <version> <node binary> <executor dir> <jdk dir> <out dir> [known_hosts]
-#   executor dir: holds contract-executor.jar and sc-api-support.jar
+#   executor dir: holds contract-executor.jar and sc-api-support.jar, and contract-executor-core.jar
+#                 for executor releases that run as a Java module (then the package ships it with
+#                 contract-executor.args, made for the package's JDK by executor-args.sh, and
+#                 executor_command starts java with @contract-executor.args instead of -jar)
 #   jdk dir:      the java-11-openjdk-11.0.4 directory the release ships (the executor runs and
 #                 compiles contracts with it); on Windows and macOS a JDK 11 home for that system
 #   PACKAGE_OS:   linux (default), windows (node.exe, a .zip) or macos (Apple Silicon); the JDK
@@ -41,6 +44,15 @@ mkdir -p "$dir/$(dirname "$javadir")"
 
 install -m 755 "$node" "$dir/$exe"
 install -m 644 "$executor/contract-executor.jar" "$executor/sc-api-support.jar" "$dir/"
+# an executor that runs as a Java module: its core jar, and the java @argfile of its JVM options made
+# from the module list of the JDK the package ships (the file names the jars relative to csnode/)
+if [ -f "$executor/contract-executor-core.jar" ]; then
+    install -m 644 "$executor/contract-executor-core.jar" "$dir/"
+    "$here/executor-args.sh" "$jdk" > "$dir/contract-executor.args"
+    launch="@contract-executor.args"
+else
+    launch="-jar contract-executor.jar"
+fi
 # the terminal wallet of CreditsCommunity/wallet (packaging/wallet-tag) and its user guide
 wexe=credits-wallet
 [ "$os" != windows ] || wexe=credits-wallet.exe
@@ -76,15 +88,35 @@ fi
 commits=$(unzip -p "$executor/contract-executor.jar" git.properties | sed -n 's/^git.total.commit.count=//p' | tr -d '\r')
 [ -n "$commits" ] || { echo "no git.total.commit.count in contract-executor.jar" >&2; exit 1; }
 
-# the java path from the environment: awk -v would read the backslashes of the Windows path
-JAVA_CMD=$java awk -v commits="$commits" '
+# the java path from the environment: awk -v would read the backslashes of the Windows path; the
+# JVM's memory options of the template are kept, the launch (-jar or the @argfile) follows the executor
+JAVA_CMD=$java awk -v commits="$commits" -v launch="$launch" '
     /^\[/ { section = $0 }
     section == "[event_report]" && !/^;/ && NF { print ";" $0; next }
     /^executor_commit_max=/ { print "executor_commit_max=" commits; next }
-    /^executor_command=/ { i = index($0, " "); print "executor_command=" ENVIRON["JAVA_CMD"] substr($0, i); next }
+    /^executor_command=/ {
+        n = split(substr($0, index($0, " ") + 1), a, " "); opts = ""
+        for (k = 1; k <= n; k++) {
+            if (a[k] == "-jar") { k++; continue }
+            if (substr(a[k], 1, 1) == "@") continue
+            opts = opts " " a[k]
+        }
+        print "executor_command=" ENVIRON["JAVA_CMD"] opts " " launch; next
+    }
     { print }
 ' "$here/mainnet/config.ini" > "$dir/config.ini"
 grep -qF "executor_command=$java -Xmx" "$dir/config.ini" || { echo "executor_command not rewritten" >&2; exit 1; }
+grep -q "^executor_command=.* $launch\$" "$dir/config.ini" || { echo "executor_command does not end with $launch" >&2; exit 1; }
+if [ "$launch" != "-jar contract-executor.jar" ]; then
+    grep -q '^-m com.credits.contract.executor/' "$dir/contract-executor.args" || { echo "contract-executor.args incomplete" >&2; exit 1; }
+    # on Linux the package's own java checks that the module list resolves (a missing or extra module
+    # stops the JVM before it starts)
+    if [ "$os" = linux ] && [ -x "$dir/$javadir/bin/java" ]; then
+        mods=$(sed -n 's/^--limit-modules //p' "$dir/contract-executor.args")
+        "$dir/$javadir/bin/java" --limit-modules "$mods" --add-modules ALL-DEFAULT --list-modules > /dev/null \
+            || { echo "the module list of contract-executor.args does not resolve on $jdk" >&2; exit 1; }
+    fi
+fi
 
 cp "$dir/config.ini" "$dir/config.pruned.ini"
 cat >> "$dir/config.pruned.ini" <<'INI'
@@ -100,6 +132,16 @@ prune_keep_blocks=1000
 block_db=lmdb
 INI
 
+core_files= module_note=
+if [ -f "$dir/contract-executor-core.jar" ]; then
+    core_files=", contract-executor-core.jar, contract-executor.args"
+    module_note="
+  The community executor runs as a Java module with a fixed set of JVM options: with
+  contract-executor-core.jar in the folder, executor_command starts java with @contract-executor.args
+  (the options, made for the folder's JDK) instead of -jar contract-executor.jar, and the executor
+  does not start with -jar. The set-up writes executor_command and contract-executor.args to match
+  the jars in the folder (the official build 1518 keeps -jar contract-executor.jar)."
+fi
 cat > "$dir/README-COMMUNITY.txt" <<EOF
 Credits node, community build $version
 
@@ -151,15 +193,15 @@ Wallet: $wexe, the terminal wallet of https://github.com/CreditsCommunity/wallet
   closed to other hosts.
 
 Upgrading an existing folder (an official one too): stop the node, copy $exe, contract-executor.jar,
-  sc-api-support.jar, community_bootstrap.txt, $setup_files, $wexe and the wallet guides from this
-  package into it, then run $setup there. Copying only
+  sc-api-support.jar$core_files, community_bootstrap.txt, $setup_files, $wexe and the wallet guides
+  from this package into it, then run $setup there. Copying only
   $exe keeps the old executor. The node starts an executor only if its build is within
   executor_commit_min..executor_commit_max of config.ini: with the official config.ini (1518..1518)
   it stops the community executor (build $commits) and runs no smart contract. The set-up shows the
   build in the folder, asks whether to run the community executor or the official one (it can
   download either: the community one from https://github.com/CreditsCommunity/contract-executor/releases,
   the official one from the CREDITSCOM release), keeps the replaced jars aside and sets the range in
-  config.ini. Both executors give the same contract results: either is compatible with the network.
+  config.ini. Both executors give the same contract results: either is compatible with the network.$module_note
 
 Start: cd csnode && $start                                  (full storage, as the official node)
   or:  cd csnode && $start --config-file config.pruned.ini     (pruned storage)

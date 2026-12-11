@@ -115,6 +115,38 @@ if [ -e .restore-incomplete ]; then
     rm -f .restore-incomplete
 fi
 
+# how java starts the image's executor: as a Java module with the options of contract-executor.args
+# (made at the image's build with absolute paths) when the image has one, otherwise with -jar
+executor_launch() {
+    if [ -f "$OPT/contract-executor.args" ]; then echo "@$OPT/contract-executor.args"; else echo "-jar $OPT/contract-executor.jar"; fi
+}
+
+# an executor_command that starts the image's own executor follows the image: a config.ini written
+# by an image with the other launch (-jar or the @argfile) gets the one of this image, its JVM options
+# kept. A command that starts any other executor is left alone
+migrate_executor_command() {
+    local launch cur new
+    launch=$(executor_launch)
+    cur=$(sed -n 's/^executor_command=//p' config.ini | head -1)
+    case " $cur " in
+        *" -jar $OPT/contract-executor.jar "*|*" @$OPT/contract-executor.args "*) ;;
+        *) return 0 ;;
+    esac
+    new=$(printf '%s\n' "$cur" | awk -v launch="$launch" -v opt="$OPT" '{
+        out = ""
+        for (k = 1; k <= NF; k++) {
+            if ($k == "-jar" && $(k + 1) == opt "/contract-executor.jar") { out = out " " launch; k++; continue }
+            if ($k == "@" opt "/contract-executor.args") { out = out " " launch; continue }
+            out = out " " $k
+        }
+        print substr(out, 2)
+    }')
+    [ "$new" != "$cur" ] || return 0
+    awk -v cmd="$new" '/^executor_command=/ && !done { print "executor_command=" cmd; done = 1; next } { print }' config.ini > config.ini.new
+    mv config.ini.new config.ini
+    log "config.ini: executor_command updated for this image's executor ($launch)"
+}
+
 # config.ini from the package's template: no [storage] section from the template, ports, absolute
 # executor paths, one executor per container
 write_config() {
@@ -122,7 +154,7 @@ write_config() {
     [ "$API" = on ] && api_port=9090
     if [ "$EXECUTOR" = on ]; then
         apiexec=9070
-        command="$OPT/ojdkbuild/java-11-openjdk-11.0.4/bin/java -Xmx768m -XX:MaxMetaspaceSize=256m -jar $OPT/contract-executor.jar"
+        command="$OPT/ojdkbuild/java-11-openjdk-11.0.4/bin/java -Xmx768m -XX:MaxMetaspaceSize=256m $(executor_launch)"
     fi
     # tokens_cache: the API's token methods (the wallet lists every token held), CREDITS_TOKENS_CACHE
     local tokens=""
@@ -190,6 +222,7 @@ has_data() { [ -d db ] && [ -n "$(ls -A db 2>/dev/null | grep -vxF .lock)" ]; }
 first_start=0
 download=0
 [ -f config.ini ] || { write_config; first_start=1; }
+migrate_executor_command
 read -r cfg_mode cfg_backend < <(config_storage)
 if [ "$first_start" = 0 ]; then
     [ "$STORAGE" = "$cfg_mode" ] || log "warning: CREDITS_STORAGE=$STORAGE, but config.ini runs a $cfg_mode node; config.ini is used"
