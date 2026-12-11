@@ -38,6 +38,8 @@ private:
     void terminate(boost::process::pid_t pid);
 
     const std::string executorName_ = "contract-executor";
+    // what jps shows for an executor launched as a Java module (an @argfile with -m)
+    const std::string executorModuleName_ = "ExecutorApp";
 };
 }
 
