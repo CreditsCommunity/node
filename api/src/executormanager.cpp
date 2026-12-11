@@ -94,7 +94,9 @@ std::optional<std::vector<cs::ExecutorManager::ProcessId>> cs::ExecutorManager::
         return std::nullopt;
     }
 
-    std::regex regexpr("([0-9]*)(" + executorName_ + "|" + executorModuleName_ + ")");
+    // jps prints "<pid> <name>" lines; the output arrives with the whitespace removed, so a name is
+    // followed by the next pid or the end. The module launch is matched only as the whole name.
+    std::regex regexpr("([0-9]+)(" + executorName_ + "|" + executorModuleName_ + "(?=[0-9]|$))");
 
     auto begin = std::sregex_iterator(data.begin(), data.end(), regexpr);
     auto end = std::sregex_iterator();
@@ -106,8 +108,16 @@ std::optional<std::vector<cs::ExecutorManager::ProcessId>> cs::ExecutorManager::
     std::vector<ProcessId> results;
 
     for (; begin != end; ++begin) {
-        auto match = *begin;
-        results.push_back(std::stoi(match.str()));
+        try {
+            results.push_back(std::stoi((*begin)[1].str()));
+        }
+        catch (const std::exception&) {
+            // not a pid: ignore it
+        }
+    }
+
+    if (results.empty()) {
+        return std::nullopt;
     }
 
     return std::make_optional(std::move(results));
