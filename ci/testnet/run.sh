@@ -314,10 +314,11 @@
 #        (default 200) the round tables of LATE_PCT % of the rounds (default 20) are dropped until the
 #        node asks for them (CS_TEST_LATE_ROUNDS, test network builds). A confidant that gets its round
 #        package late misses the round's stages 1-2 and is gray-listed for 1000 rounds. LATE_EXPECT=ask
-#        (default): the node asks for a late round package (a round+1 message, or 400 ms after its stage
-#        3) and, for LATE_MINUTES (default 15) after LATE_AT, follows at least 95 % of the median rounds,
-#        starts each dropped round within 1 s of the others (median) and has at most 1 gray-listing per
-#        20 dropped rounds; LATE_EXPECT=official (CS_TEST_NO_LATE_ASK, the official behaviour): only
+#        (default): the node asks for a late round package (a round+1 message, 400 ms after its stage 3,
+#        or 1.5 average rounds after the round start) and, for LATE_MINUTES (default 15) after LATE_AT,
+#        starts at least 75 % of the median rounds (a held-back round costs a test round of 0.5 s or two),
+#        starts the held-back rounds it reaches within 1 s of the others (median) and has at most 1
+#        gray-listing per 20 held-back rounds; LATE_EXPECT=official (CS_TEST_NO_LATE_ASK, the official behaviour): only
 #        the figures are printed, as a baseline
 #        PARTIAL_NODE (default 0 = off): that node receives only part of the rounds, as the mainnet node
 #        of 2026-11-27 that got a quarter of the round packages and kept its head by SYNC for 17 hours
@@ -3195,7 +3196,7 @@ if len(dropped) < 10:
     problems.append(f"only {len(dropped)} round tables held back: the fault did not act")
 if not asks:
     problems.append("the node never asked for a late round package")
-if med and len(mine_start) * 100 < med * 95:
+if med and len(mine_start) * 100 < med * 75:
     problems.append(f"{len(mine_start)} rounds against a median of {med}")
 if behind and pct(behind, 0.5) > 1.0:
     problems.append(f"median {pct(behind, 0.5):.2f} s behind the others on held-back rounds")

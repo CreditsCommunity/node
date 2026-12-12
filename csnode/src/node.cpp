@@ -5393,7 +5393,8 @@ void Node::askLateRoundPackage(cs::PublicKeys respondents, cs::RoundNumber round
         for (const auto& key : respondents) {
             names += (names.empty() ? "" : " ") + EncodeBase58(key.data(), key.data() + key.size()).substr(0, 8);
         }
-        cslog() << "NODE> round package R-" << round << " not received " << delayMs << " ms after " << reason << ": asking " << names;
+        cslog() << "NODE> round package R-" << round << " not received " << (delayMs > 0 ? std::to_string(delayMs) + " ms after " : "")
+                << reason << ": asking " << names;
         for (const auto& key : respondents) {
             roundPackRequest(key, round);
         }
@@ -5480,6 +5481,27 @@ void Node::onRoundStart(const cs::RoundTable& roundTable, bool updateRound) {
     // the rounds the node follows itself, for ROUND LAG (sub-rounds and repeats of a round count once)
     if (lastStartedRound_.exchange(roundTable.round) != roundTable.round) {
         roundsStarted_.fetch_add(1, std::memory_order_relaxed);
+    }
+    // a node that is not a confidant of the next round hears nothing of it but its round package: if no
+    // new round has come after one and a half average rounds, ask two confidants of this round, which made
+    // the next one (askLateRoundPackage: once per round, only if it has not come)
+    if (roundTable.round > 2 && !roundTable.confidants.empty()) {
+        const auto ave = static_cast<int>(stat_.aveRoundMs());
+        const int delayMs = std::clamp(ave * 3 / 2, kLateRoundNoProgressMinMs, kLateRoundNoProgressMaxMs);
+        const cs::RoundNumber next = roundTable.round + 1;
+        cs::PublicKeys respondents;
+        const size_t cnt = roundTable.confidants.size();
+        for (size_t i = 0; i < cnt && respondents.size() < 2; ++i) {
+            const auto& key = roundTable.confidants[(roundTable.round + i) % cnt];
+            if (key != nodeIdKey_) {
+                respondents.push_back(key);
+            }
+        }
+        cs::Timer::singleShot(delayMs, cs::RunPolicy::CallQueuePolicy, [this, respondents = std::move(respondents), next]() mutable {
+            if (cs::Conveyer::instance().currentRoundNumber() < next) {
+                askLateRoundPackage(std::move(respondents), next, 0, "1.5 average rounds after the round start");
+            }
+        });
     }
     const bool trxIndexReady = blockChain_.isTrxIndexReady();
 

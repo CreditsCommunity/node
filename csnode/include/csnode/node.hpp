@@ -156,6 +156,9 @@ public:
     // only asks after 6 s per place in the writing queue, WaitingState)
     static constexpr int kLateRoundAfterMessageMs = 150;
     static constexpr int kLateRoundAfterStage3Ms = 400;
+    // no new round after 1.5 average rounds, within these bounds: ask the confidants of the current round
+    static constexpr int kLateRoundNoProgressMinMs = 600;
+    static constexpr int kLateRoundNoProgressMaxMs = 4000;
     void getRoundPackRequest(const uint8_t* data, const size_t size, cs::RoundNumber rNum, const cs::PublicKey& sender);
     void emptyRoundPackReply(const cs::PublicKey & respondent);
     void getEmptyRoundPack(const uint8_t * data, const size_t size, cs::RoundNumber rNum, const cs::PublicKey & sender);
