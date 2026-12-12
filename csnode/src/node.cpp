@@ -5485,7 +5485,9 @@ void Node::onRoundStart(const cs::RoundTable& roundTable, bool updateRound) {
     // a node that is not a confidant of the next round hears nothing of it but its round package: if no
     // new round has come after an average round, ask two confidants of this round, which made
     // the next one (askLateRoundPackage: once per round, only if it has not come)
-    if (roundTable.round > 2 && !roundTable.confidants.empty()) {
+    // (a confidant of this round asks the writer after its stage 3 instead, WaitingState)
+    if (roundTable.round > 2 && !roundTable.confidants.empty() &&
+        std::find(roundTable.confidants.cbegin(), roundTable.confidants.cend(), nodeIdKey_) == roundTable.confidants.cend()) {
         const auto ave = static_cast<int>(stat_.aveRoundMs());
         const int delayMs = std::clamp(ave, kLateRoundNoProgressMinMs, kLateRoundNoProgressMaxMs);
         const cs::RoundNumber next = roundTable.round + 1;
