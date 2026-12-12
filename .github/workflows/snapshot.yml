@@ -101,9 +101,8 @@ jobs:
             echo "monitor=checked" >> "$GITHUB_OUTPUT"
           fi
 
-      # every wallet against the official majority (at least 3 official nodes): the wallets where the
-      # c3 lineage is known to differ (ci/snapshot/compare_wallets_baseline.tsv) are reported, a new
-      # difference fails; when too few official nodes answer (exit 3) the snapshot is published
+      # every wallet against the official majority (at least 3 official nodes): any difference not in
+      # ci/snapshot/compare_wallets_baseline.tsv (empty since 2026-12-12) fails; when too few official nodes answer (exit 3) the snapshot is published
       # without this check
       - name: Compare every wallet with official nodes
         if: env.SKIP != '1'

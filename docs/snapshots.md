@@ -98,9 +98,10 @@ compares the node with the official majority. Each difference is classified by i
 multiple of an emitted-transaction fee (0.008740234375 CS, 0.0004287109375 CS in 2019) comes from
 the attribution of contract-emitted fees; anything else from a contract state applied without its
 starter, or is unknown. Wallets where the official nodes disagree among themselves are listed as
-official splits. The wallets where the snapshot lineage is known to differ are listed in
-`ci/snapshot/compare_wallets_baseline.tsv`: they are reported, and only a new wallet or a changed
-delta fails (and blocks the publication). The workflow `wallet-compare.yml` checks the script on
+official splits. Wallets where the snapshot lineage is known to differ would be listed in
+`ci/snapshot/compare_wallets_baseline.tsv` (reported, only a new wallet or a changed delta fails);
+the list is empty since 2026-12-12, when the snapshots moved onto a state replayed from block 0, so
+any difference from the official majority fails and blocks the publication. The workflow `wallet-compare.yml` checks the script on
 an official node weekly and on any node API reachable from GitHub by hand. To check your own node:
 
 ```
