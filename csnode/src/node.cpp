@@ -5483,11 +5483,11 @@ void Node::onRoundStart(const cs::RoundTable& roundTable, bool updateRound) {
         roundsStarted_.fetch_add(1, std::memory_order_relaxed);
     }
     // a node that is not a confidant of the next round hears nothing of it but its round package: if no
-    // new round has come after one and a half average rounds, ask two confidants of this round, which made
+    // new round has come after an average round, ask two confidants of this round, which made
     // the next one (askLateRoundPackage: once per round, only if it has not come)
     if (roundTable.round > 2 && !roundTable.confidants.empty()) {
         const auto ave = static_cast<int>(stat_.aveRoundMs());
-        const int delayMs = std::clamp(ave * 3 / 2, kLateRoundNoProgressMinMs, kLateRoundNoProgressMaxMs);
+        const int delayMs = std::clamp(ave, kLateRoundNoProgressMinMs, kLateRoundNoProgressMaxMs);
         const cs::RoundNumber next = roundTable.round + 1;
         cs::PublicKeys respondents;
         const size_t cnt = roundTable.confidants.size();
@@ -5499,7 +5499,7 @@ void Node::onRoundStart(const cs::RoundTable& roundTable, bool updateRound) {
         }
         cs::Timer::singleShot(delayMs, cs::RunPolicy::CallQueuePolicy, [this, respondents = std::move(respondents), next]() mutable {
             if (cs::Conveyer::instance().currentRoundNumber() < next) {
-                askLateRoundPackage(std::move(respondents), next, 0, "1.5 average rounds after the round start");
+                askLateRoundPackage(std::move(respondents), next, 0, "an average round after the round start");
             }
         });
     }

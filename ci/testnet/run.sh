@@ -315,7 +315,7 @@
 #        node asks for them (CS_TEST_LATE_ROUNDS, test network builds). A confidant that gets its round
 #        package late misses the round's stages 1-2 and is gray-listed for 1000 rounds. LATE_EXPECT=ask
 #        (default): the node asks for a late round package (a round+1 message, 400 ms after its stage 3,
-#        or 1.5 average rounds after the round start) and, for LATE_MINUTES (default 15) after LATE_AT,
+#        or an average round after the round start) and, for LATE_MINUTES (default 15) after LATE_AT,
 #        starts at least 75 % of the median rounds (a held-back round costs a test round of 0.5 s or two),
 #        starts the held-back rounds it reaches within 1 s of the others (median) and has at most 1
 #        gray-listing per 20 held-back rounds; LATE_EXPECT=official (CS_TEST_NO_LATE_ASK, the official behaviour): only

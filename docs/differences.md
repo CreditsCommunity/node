@@ -493,7 +493,7 @@ into the plan's BootstrapSignature protocol.
   2026-12-12: 5 times in 8 hours, the package 5-9 s late each time, with no TCP loss). The community
   node asks for it (`RoundPackRequest`, the message the official node answers): 150 ms after a
   message of the next round, from its sender; 400 ms after its own stage 3, from the writer and the
-  confidant after it; and, when nothing of the next round has come 1.5 average rounds (0.6-4 s) after
+  confidant after it; and, when nothing of the next round has come an average round (0.6-4 s) after
   the round started, from two confidants of the round; once per round, and only if the package has not come
   (`round package R-<n> not received ... asking <keys>` in the log). Nothing in what the node
   computes or signs changes.
