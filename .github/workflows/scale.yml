@@ -182,6 +182,7 @@ jobs:
           git fetch -q --no-recurse-submodules origin -- 4a95aaaf602daead3ad70ecba113da92374b14f4
           git worktree add -q node-alt FETCH_HEAD
           git -C node-alt apply --whitespace=nowarn "$PWD/ci/official/testnet-hooks.patch"
+          git -C node-alt apply --whitespace=nowarn "$PWD/ci/official/gcc13-type-names.patch"  # GCC 13 log crash, see robustness.yml
           git -C node-alt diff --stat
           # the submodules are copied from this run's checkout, which must point to the same commits,
           # except p2p and the Thrift definitions: this repository runs its forks (CreditsCommunity/p2p and

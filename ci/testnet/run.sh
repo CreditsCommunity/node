@@ -62,7 +62,8 @@
 #        same JDK, so any result that differs from the release executor's fails the contract consensus
 #        BIN_ALT (optional): the even nodes run this node binary instead, so a block or contract result
 #        that differs from BIN's shows up as a diverging state
-#        BIN_ALT_OFFICIAL=1: BIN_ALT is the official node (ci/official/testnet-hooks.patch), which logs
+#        BIN_ALT_OFFICIAL=1: BIN_ALT is the official node (ci/official/testnet-hooks.patch, and
+#        gcc13-type-names.patch so that its log lines do not crash it under GCC 13), which logs
 #        no state digest: every node opens its API and the even nodes must hold the same blocks as n1
 #        (hash at every 100th sequence up to the lowest head); the digests are compared among the others.
 #        The official node runs BerkeleyDB whatever DB_BACKEND says, and a scenario that needs on an

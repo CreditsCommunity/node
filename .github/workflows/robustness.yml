@@ -138,6 +138,10 @@ jobs:
           git worktree add -q node-alt FETCH_HEAD
           if [ "$NODE_ALT_REF" = official ]; then
             git -C node-alt apply --whitespace=nowarn "$PWD/ci/official/testnet-hooks.patch"
+            # class names in its log lines read as with the GCC versions nameof's fixed offsets were written
+            # for: built here with GCC 13, every csmeta/csname log line read past the string and crashed
+            # the node (fixed in this fork by abdd3918; ci/official/gcc13-type-names.patch)
+            git -C node-alt apply --whitespace=nowarn "$PWD/ci/official/gcc13-type-names.patch"
             git -C node-alt diff --stat
           fi
           # the submodules are copied from this run's checkout, which must point to the same commits,
