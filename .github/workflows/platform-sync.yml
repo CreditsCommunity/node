@@ -78,7 +78,13 @@ jobs:
               info=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$IN_RUN")
               [ "$(jq -r .path <<< "$info")" = .github/workflows/release.yml ] || { echo "run $IN_RUN is not a Release run"; exit 1; }
               [ "$(jq -r .head_repository.full_name <<< "$info")" = "$GITHUB_REPOSITORY" ] || { echo "run $IN_RUN built code from another repository"; exit 1; }
-              [ "$(jq -r .conclusion <<< "$info")" = success ] || { echo "run $IN_RUN did not succeed"; exit 1; }
+              # its packages must have been built: a run that failed later (in this very check, for a
+              # reason of the check's own) is checked again by a manual run with the fixed workflow
+              jobs=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$IN_RUN/jobs?per_page=100")
+              for job in "Packages" "Packages for Windows and macOS"; do
+                [ "$(jq -r --arg n "$job" '[.jobs[] | select(.name == $n) | .conclusion][0]' <<< "$jobs")" = success ] \
+                  || { echo "run $IN_RUN: job '$job' did not succeed"; exit 1; }
+              done
             fi
             echo "the packages of Release run $IN_RUN"
             printf 'mode=run\nrun=%s\ntag=\n' "$IN_RUN" >> "$GITHUB_OUTPUT"
