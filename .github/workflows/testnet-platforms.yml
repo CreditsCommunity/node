@@ -237,7 +237,7 @@ jobs:
       - name: Install ccache
         run: |
           curl -sSfL -o ccache.zip "https://github.com/ccache/ccache/releases/download/v${CCACHE_VERSION}/ccache-${CCACHE_VERSION}-windows-x86_64.zip"
-          unzip -q ccache.zip -d ccache-dist
+          python -m zipfile -e ccache.zip ccache-dist  # no unzip on the Windows runners since 2026-12
           mkdir -p /c/ccache-bin
           cp ccache-dist/*/ccache.exe /c/ccache-bin/ccache.exe
           cp ccache-dist/*/ccache.exe /c/ccache-bin/cl.exe
