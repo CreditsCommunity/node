@@ -44,6 +44,14 @@ lines under the new release.
 
 | PR | Change |
 |---|---|
+
+## community.20.4 — 2026-12-13
+
+Release 20.4 is a point release of 20: the protocol and the announced minor version (20) are unchanged. A confidant whose next round package comes late now asks for it instead of waiting: on 2026-12-12 a mainnet node behind a NAT was gray-listed 5 times in 8 hours because the package reached it 5-9 s after the other confidants had started the round (#216). A node catching up from far behind no longer warns ROUND LAG and resets its network every hour (#213), and a refused round package no longer leaves the round moved or a stale cache entry behind (#210). Nothing changes consensus. Upgrading is recommended for trusted-capable nodes, above all behind a NAT.
+
+| PR | Change |
+|---|---|
+| release | community.20.4, a point release of 20: `MINOR_NODE_VERSION` stays 20, the package and the tag carry 4.2.532-community.20.4 |
 | #209 | ci: testnet: with the community bootstrap fallback on and no official node stopped, the fallback may start a network whose regular start never succeeded (49 mixed nodes: the late official confidants are neighbours of almost no one; it started after 20 minutes and every node, official ones included, followed, run 46193360916); a node that acts after it stored a block still fails the run. The `FAIL` lines of the community bootstrap checks were lost to `pipefail` (exit 2 with no message). No node change |
 | #210 | csnode: a refused round package leaves no trace. The node moves its round to a round package's round before checking it; when it refused a copy not more trusted than the cached one or an older one, the official code left the round there: it now goes back. A package whose signatures do not verify at the head of the chain (every trusted node each round) stayed in the round package cache, where it could shadow the genuine package of its round, and could leave a confirmation behind: both are taken back, while the round stays where the official node leaves it (back within about two rounds); logged once per round. Kept as official, because a node catching up depends on them: a package with nothing to check it against still moves the round, and one whose signatures do not verify is still taken when the node is not at the head (now logged `taken unverified`). CI: test-build hook `CS_TEST_BAD_ROUND_SIGS` and robustness `net-bad-round-sigs`. No consensus change, no new option |
 | #211 | p2p: the submodule follows p2p `master`, now the p2p trunk: CreditsCommunity/p2p#7 merged `community/p9` into it. It moves from `c8474a6` to `38f21ea`, whose code is the same (only the p2p docs and CI differ). No node change |
