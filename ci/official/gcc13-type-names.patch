@@ -1,0 +1,79 @@
+commit abdd3918c85c7b8009723fa127e7d25cb14d95cd
+Author: EnzinoBB <genieenzino@gmail.com>
+Date:   Sun Oct 11 04:16:21 2026 +0200
+
+    lib: read class and type names for logs without nameof's fixed offsets
+    
+    The csmeta/csname log helpers (className()) and csexpression/cstype took type names from
+    nameof, which cuts them out of __PRETTY_FUNCTION__ at fixed offsets matching older GCC versions.
+    With GCC 13 the computed length is negative, that is huge, so each log line printing a class or
+    type name read far past the string and the node died with a segmentation fault. 58 warning and
+    error lines use them, three of them on network input (Compressor decompression errors).
+    
+    Found on the test network: a pruned node crashed in Node::getBlockRequest, logging "unable to
+    load block" with csmeta(cslog) as a joining node asked for blocks it had pruned (core dump
+    backtrace: getBlockRequest -> boost::log formatted_write).
+    
+    cs::reflection::typeName<T>() reads the name from the compiler's signature by its "T = "
+    marker instead, for GCC and clang; other compilers keep nameof. Lib test
+    Reflection.TypeNamesAreExact pins the names.
+    
+    Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+diff --git a/lib/include/lib/system/reflection.hpp b/lib/include/lib/system/reflection.hpp
+index 664732f6..baf65ff9 100644
+--- a/lib/include/lib/system/reflection.hpp
++++ b/lib/include/lib/system/reflection.hpp
+@@ -5,6 +5,7 @@
+ 
+ #include <utility>
+ #include <string>
++#include <string_view>
+ #include <vector>
+ #include <array>
+ #include <type_traits>
+@@ -14,7 +15,7 @@
+ 
+ // compile time and rtti reflection in action, works only in methods.
+ // if class/struct is not polimorphic - compile-time reflection, otherwise - run-time.
+-#define className() NAMEOF_TYPE_EXPR(*this)
++#define className() ::cs::reflection::typeName<std::remove_cv_t<std::remove_reference_t<decltype(*this)>>>()
+ #define classNameString() std::string(className()) + std::literals::string_literals::operator""s(" ")
+ 
+ #define funcName() __func__
+@@ -26,10 +27,33 @@
+ #define csreflection() className() << ", method " << csfunc()
+ #define csmeta(...) __VA_ARGS__() << csreflection()
+ 
+-#define csexpression(...) NAMEOF_TYPE_EXPR(__VA_ARGS__)
+-#define cstype(...) NAMEOF_FULL_TYPE(__VA_ARGS__)
++#define csexpression(...) ::cs::reflection::typeName<std::remove_cv_t<std::remove_reference_t<decltype(__VA_ARGS__)>>>()
++#define cstype(...) ::cs::reflection::typeName<__VA_ARGS__>()
+ 
+ namespace cs {
++namespace reflection {
++// Type name read from the compiler's signature of this function. nameof cuts it out of
++// __PRETTY_FUNCTION__ at fixed offsets that match older GCC versions only: with GCC 13 the length
++// comes out negative, that is huge, and every log line printing a class or type name read far
++// past the string and crashed the node.
++template <typename T>
++std::string_view typeName() noexcept {
++#if defined(__clang__) || defined(__GNUC__)
++    // GCC: "... typeName() [with T = cs::Conveyer; std::string_view = ...]", clang: "... [T = cs::Conveyer]"
++    const std::string_view signature = __PRETTY_FUNCTION__;
++    const std::string_view marker = "T = ";
++    const auto begin = signature.find(marker);
++    if (begin == std::string_view::npos) {
++        return {};
++    }
++    const auto first = begin + marker.size();
++    const auto end = signature.find_first_of(";]", first);
++    return signature.substr(first, end == std::string_view::npos ? std::string_view::npos : end - first);
++#else
++    return ::nameof::nameof_type<T>();
++#endif
++}
++}  // namespace reflection
+ 
+ // vector
+ template <typename T>
