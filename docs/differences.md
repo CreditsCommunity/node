@@ -484,6 +484,19 @@ into the plan's BootstrapSignature protocol.
   Docker healthcheck (never unhealthy for this), and the FORK HELD detail line says whether the
   refused peer is an official or a community node. Log and status only: nothing is sent, signed,
   hashed or validated differently, and there is no new option.
+- **A late round package is asked for.** The writer broadcasts the next round package through the
+  p2p subtree broadcast, in which each node forwards it to at most 5 peers of each k-bucket, so some
+  rounds can miss a node. The official node then waits: a message of the next round is only put
+  aside, it asks only when it is 2 or more rounds behind, and a confidant asks the next writers only
+  after 6 s per place in the writing queue. A confidant that gets the package seconds late misses
+  stages 1-2 of the new round and is gray-listed for 1000 rounds (seen on a mainnet node on
+  2026-12-12: 5 times in 8 hours, the package 5-9 s late each time, with no TCP loss). The community
+  node asks for it (`RoundPackRequest`, the message the official node answers): 150 ms after a
+  message of the next round, from its sender; 400 ms after its own stage 3, from the writer and the
+  confidant after it; and, when nothing of the next round has come an average round (0.6-4 s) after
+  the round started, from two confidants of the round; once per round, and only if the package has not come
+  (`round package R-<n> not received ... asking <keys>` in the log). Nothing in what the node
+  computes or signs changes.
 - **Round lag that does not go away.** The official node logs `detect round lag` for every message
   of a round ahead of its own (dozens a round) and does nothing more about it; after a network
   outage a node behind a NAT kept missing round packages for hours, until it was restarted. This node

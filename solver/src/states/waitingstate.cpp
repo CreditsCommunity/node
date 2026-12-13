@@ -14,6 +14,11 @@ void WaitingState::on(SolverContext &context) {
     // TODO:: calculate my queue number starting from writing node:
     const auto ptr = context.stage3(context.own_conf_number());
     writingQueueNumber_ = ptr->realTrustedMask.at(ptr->sender);
+    if (ptr->writer != ptr->sender) {
+        // community: the next round package normally follows stage 3 within about 100 ms; ask for it
+        // if it does not (the official requests below only come after 6 s per place in the queue)
+        context.ask_late_round_package(ptr->writer);
+    }
     if (writingQueueNumber_ == InvalidConfidantIndex) {
         return;
     }

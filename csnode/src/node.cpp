@@ -67,6 +67,17 @@ Packet formPacket(BaseFlags flags, MsgTypes msgType, cs::RoundNumber round, Args
     (void)(stream << ... << std::forward<Args>(args));
     return Packet(std::move(packetBytes));
 }
+
+// raises `asked` to `round`; false if it was already there (atomic maximum)
+bool noteRoundAsked(std::atomic<uint64_t>& asked, cs::RoundNumber round) {
+    uint64_t prev = asked.load();
+    while (prev < round) {
+        if (asked.compare_exchange_weak(prev, round)) {
+            return true;
+        }
+    }
+    return false;
+}
 } // namespace
 
 const csdb::Address Node::genesisAddress_ = csdb::Address::from_string("0000000000000000000000000000000000000000000000000000000000000001");
@@ -351,6 +362,20 @@ void Node::onRoundLagTick() {
                 testBadSigsPct_ = pct;
                 cswarning() << "NODE> test fault: the round packages of " << pct << "% of the rounds fail the signature check from block "
                             << from << " (CS_TEST_BAD_ROUND_SIGS, test network build)";
+            }
+        }
+        // CS_TEST_LATE_ROUNDS=from,pct: from block `from` on, the round tables of pct % of the rounds are
+        // dropped until this node asks for that round (any request: its own, the official 6 s wait of a
+        // confidant, a lag of 2 rounds), as on the mainnet node whose round packages the broadcast did not
+        // reach for 5-9 s (2026-12-12); a requested copy comes through
+        if (const char* text = std::getenv("CS_TEST_LATE_ROUNDS")) {
+            unsigned long long from = 0;
+            int pct = 0;
+            if (std::sscanf(text, "%llu,%d", &from, &pct) == 2 && pct > 0 && pct <= 100) {
+                testLateRoundsFrom_ = from;
+                testLateRoundsPct_ = pct;
+                cswarning() << "NODE> test fault: the round tables of " << pct << "% of the rounds dropped from block " << from
+                            << " until requested (CS_TEST_LATE_ROUNDS, test network build)";
             }
         }
         // CS_TEST_DROP_ROUNDS=from,pct: from block `from` on, every round table (all copies, the answers
@@ -3594,6 +3619,18 @@ Node::MessageActions Node::chooseMessageAction(const cs::RoundNumber rNum, const
             }
             return MessageActions::Drop;
         }
+        // CS_TEST_LATE_ROUNDS (see onRoundLagTick): not received until asked for
+        if (const int pct = testLateRoundsPct_.load(); pct > 0 && rNum > roundPackAsked_.load() &&
+            blockChain_.getLastSeq() >= testLateRoundsFrom_.load() &&
+            ((static_cast<uint64_t>(rNum) * 0xC2B2AE3D27D4EB4FULL) >> 40) % 100 < static_cast<uint64_t>(pct)) {
+            static thread_local cs::RoundNumber lastLate = 0;
+            if (lastLate != rNum) {
+                lastLate = rNum;
+                testLateRoundsDropped_.fetch_add(1);
+                cslog() << "NODE> round table R-" << rNum << " dropped until requested (CS_TEST_LATE_ROUNDS)";
+            }
+            return MessageActions::Drop;
+        }
 #endif
         if (rNum >= round) {
             return MessageActions::Process;
@@ -3635,6 +3672,9 @@ Node::MessageActions Node::chooseMessageAction(const cs::RoundNumber rNum, const
 
         if (rNum > round) {
             csdebug() << "NODE> outrunning block hash (#" << rNum << ") is postponed until get round info";
+            if (rNum == round + 1) {
+                askLateRoundPackage({sender}, rNum, kLateRoundAfterMessageMs, "a message of that round");
+            }
             return MessageActions::Postpone;
         }
 
@@ -3654,7 +3694,8 @@ Node::MessageActions Node::chooseMessageAction(const cs::RoundNumber rNum, const
     // outrunning packets mean round lag
     if (rNum > round) {
         if (rNum - round == 1) {
-            // wait for next round
+            // wait for next round; the sender is in it: ask it if the round package does not follow soon
+            askLateRoundPackage({sender}, rNum, kLateRoundAfterMessageMs, "a message of that round");
             return MessageActions::Postpone;
         }
         else {
@@ -5208,6 +5249,7 @@ void Node::getHash(const uint8_t* data, const size_t size, cs::RoundNumber rNum,
 
 void Node::roundPackRequest(const cs::PublicKey& respondent, cs::RoundNumber round) {
     csdebug() << "NODE> send request for round info #" << round;
+    noteRoundAsked(roundPackAsked_, round);
     sendDirect(respondent, MsgTypes::RoundPackRequest, round);
 }
 
@@ -5218,6 +5260,7 @@ void Node::askConfidantsRound(cs::RoundNumber round, const cs::ConfidantsKeys& c
         return;
     }
 
+    noteRoundAsked(roundPackAsked_, round);
     sendDirect(confidants, MsgTypes::RoundPackRequest, round);
     cslog() << "NODE> unable to request round info #" << round;
 }
@@ -5322,7 +5365,49 @@ void Node::sendRoundTableRequest(const cs::PublicKey& respondent) {
     csdebug() << "NODE> send request for next round info after #" << round;
 
     // ask for next round info:
+    noteRoundAsked(roundPackAsked_, round + 1);
     sendDirect(respondent, MsgTypes::RoundTableRequest, round, myConfidantIndex_);
+}
+
+void Node::askLateRoundPackage(cs::PublicKeys respondents, cs::RoundNumber round, int delayMs, const char* reason) {
+    // not before the chain is up, nor while the node catches up (a lag of 2+ rounds asks at once)
+    if (bootstrapping_ || round <= 2 || respondents.empty() || subRound_ != 0) {
+        return;
+    }
+#ifdef CREDITS_TESTNET
+    // CS_TEST_NO_LATE_ASK=1: the official behaviour, as a baseline for CS_TEST_LATE_ROUNDS
+    static const bool noLateAsk = std::getenv("CS_TEST_NO_LATE_ASK") != nullptr;
+    if (noLateAsk) {
+        return;
+    }
+    // CS_TEST_LATE_ASK=stage3,message,start: only these kinds of ask (to tell their effects apart)
+    static const std::string onlyKinds = std::getenv("CS_TEST_LATE_ASK") ? std::getenv("CS_TEST_LATE_ASK") : "";
+    if (!onlyKinds.empty()) {
+        const std::string r(reason);
+        const char* kind = r.find("stage 3") != std::string::npos ? "stage3" : r.find("message") != std::string::npos ? "message" : "start";
+        if (("," + onlyKinds + ",").find(std::string(",") + kind + ",") == std::string::npos) {
+            return;
+        }
+    }
+#endif
+    // once per round, whichever thread comes first
+    if (!noteRoundAsked(lateRoundAsked_, round)) {
+        return;
+    }
+    cs::Timer::singleShot(delayMs, cs::RunPolicy::CallQueuePolicy, [this, respondents = std::move(respondents), round, delayMs, reason]() {
+        if (cs::Conveyer::instance().currentRoundNumber() >= round) {
+            return;  // it came meanwhile
+        }
+        std::string names;
+        for (const auto& key : respondents) {
+            names += (names.empty() ? "" : " ") + EncodeBase58(key.data(), key.data() + key.size()).substr(0, 8);
+        }
+        cslog() << "NODE> round package R-" << round << " not received " << (delayMs > 0 ? std::to_string(delayMs) + " ms after " : "")
+                << reason << ": asking " << names;
+        for (const auto& key : respondents) {
+            roundPackRequest(key, round);
+        }
+    });
 }
 
 void Node::getRoundTableRequest(const uint8_t* data, const size_t size, const cs::RoundNumber rNum, const cs::PublicKey& requester) {
@@ -5405,6 +5490,29 @@ void Node::onRoundStart(const cs::RoundTable& roundTable, bool updateRound) {
     // the rounds the node follows itself, for ROUND LAG (sub-rounds and repeats of a round count once)
     if (lastStartedRound_.exchange(roundTable.round) != roundTable.round) {
         roundsStarted_.fetch_add(1, std::memory_order_relaxed);
+    }
+    // a node that is not a confidant of the next round hears nothing of it but its round package: if no
+    // new round has come after an average round, ask two confidants of this round, which made
+    // the next one (askLateRoundPackage: once per round, only if it has not come)
+    // (a confidant of this round asks the writer after its stage 3 instead, WaitingState)
+    if (roundTable.round > 2 && !roundTable.confidants.empty() &&
+        std::find(roundTable.confidants.cbegin(), roundTable.confidants.cend(), nodeIdKey_) == roundTable.confidants.cend()) {
+        const auto ave = static_cast<int>(stat_.aveRoundMs());
+        const int delayMs = std::clamp(ave, kLateRoundNoProgressMinMs, kLateRoundNoProgressMaxMs);
+        const cs::RoundNumber next = roundTable.round + 1;
+        cs::PublicKeys respondents;
+        const size_t cnt = roundTable.confidants.size();
+        for (size_t i = 0; i < cnt && respondents.size() < 2; ++i) {
+            const auto& key = roundTable.confidants[(roundTable.round + i) % cnt];
+            if (key != nodeIdKey_) {
+                respondents.push_back(key);
+            }
+        }
+        cs::Timer::singleShot(delayMs, cs::RunPolicy::CallQueuePolicy, [this, respondents = std::move(respondents), next]() mutable {
+            if (cs::Conveyer::instance().currentRoundNumber() < next) {
+                askLateRoundPackage(std::move(respondents), next, 0, "an average round after the round start");
+            }
+        });
     }
     const bool trxIndexReady = blockChain_.isTrxIndexReady();
 

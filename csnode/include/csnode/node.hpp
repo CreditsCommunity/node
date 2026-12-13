@@ -147,6 +147,18 @@ public:
     void getHash(const uint8_t* data, const size_t size, cs::RoundNumber rNum, const cs::PublicKey& sender);
     void roundPackRequest(const cs::PublicKey& respondent, cs::RoundNumber round);
     void askConfidantsRound(cs::RoundNumber round, const cs::ConfidantsKeys& confidants);
+    // the round package of `round` has not come although the network is in that round (a message of
+    // it arrived, or this confidant finished stage 3 of the round before): ask `respondents` for it
+    // after `delayMs`, unless it arrived meanwhile; once per round (any thread)
+    void askLateRoundPackage(cs::PublicKeys respondents, cs::RoundNumber round, int delayMs, const char* reason);
+    // how long to wait before asking: the round package normally reaches a node within about 100 ms of
+    // the round's first messages, and a confidant within that of its stage 3 (the official confidant
+    // only asks after 6 s per place in the writing queue, WaitingState)
+    static constexpr int kLateRoundAfterMessageMs = 150;
+    static constexpr int kLateRoundAfterStage3Ms = 400;
+    // no new round after an average round, within these bounds: ask the confidants of the current round
+    static constexpr int kLateRoundNoProgressMinMs = 600;
+    static constexpr int kLateRoundNoProgressMaxMs = 4000;
     void getRoundPackRequest(const uint8_t* data, const size_t size, cs::RoundNumber rNum, const cs::PublicKey& sender);
     void emptyRoundPackReply(const cs::PublicKey & respondent);
     void getEmptyRoundPack(const uint8_t * data, const size_t size, cs::RoundNumber rNum, const cs::PublicKey & sender);
@@ -525,6 +537,16 @@ private:
     // the signature check from block testBadSigsFrom_ on (members in every build, as above)
     std::atomic<int> testBadSigsPct_{0};
     std::atomic<uint64_t> testBadSigsFrom_{0};
+    // CS_TEST_LATE_ROUNDS (test network builds only): the round tables of a share of the rounds are
+    // dropped until this node asks for them, as when the broadcast does not reach a node (members in
+    // every build, as above)
+    std::atomic<int> testLateRoundsPct_{0};
+    std::atomic<uint64_t> testLateRoundsFrom_{0};
+    std::atomic<uint64_t> testLateRoundsDropped_{0};
+    // the highest round this node asked a round package or round info for (any request), and the
+    // highest round askLateRoundPackage was called for
+    std::atomic<uint64_t> roundPackAsked_{0};
+    std::atomic<uint64_t> lateRoundAsked_{0};
     // the refused round packages logged (once per round and reason)
     cs::RefusalLog refusalLog_;
     void onRoundLagTick();

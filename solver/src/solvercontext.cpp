@@ -255,6 +255,25 @@ void SolverContext::request_round_info(uint8_t respondent1, uint8_t respondent2)
     core.pnode->sendRoundTableRequest(respondent2);
 }
 
+void SolverContext::ask_late_round_package(uint8_t writer) {
+    const auto cnt = static_cast<uint8_t>(cnt_trusted());
+    if (cnt == 0) {
+        return;
+    }
+    cs::PublicKeys respondents;
+    for (uint8_t i = 0; i < cnt && respondents.size() < 2; ++i) {
+        const uint8_t idx = static_cast<uint8_t>((writer + i) % cnt);
+        if (idx == own_conf_number()) {
+            continue;
+        }
+        if (auto key = cs::Conveyer::instance().confidantIfExists(idx); key.has_value()) {
+            respondents.push_back(key.value());
+        }
+    }
+    core.pnode->askLateRoundPackage(std::move(respondents), cs::Conveyer::instance().currentRoundNumber() + 1,
+                                    Node::kLateRoundAfterStage3Ms, "stage 3");
+}
+
 void SolverContext::send_rejected_smarts(const std::vector<RefExecution>& reject_list) {
     std::ostringstream os;
     os << "sending " << reject_list.size() << " rejected contract calls: ";

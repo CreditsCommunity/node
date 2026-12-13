@@ -572,6 +572,10 @@ public:
     bool transaction_still_in_pool(int64_t inner_id) const;
     void request_round_info(uint8_t respondent1, uint8_t respondent2);
 
+    // stage 3 is done and `writer` is to send the next round package: ask it, and the confidant after
+    // it, if the package has not come shortly (Node::askLateRoundPackage)
+    void ask_late_round_package(uint8_t writer);
+
     using RefExecution = std::pair<cs::Sequence, uint32_t>;
     void send_rejected_smarts(const std::vector<RefExecution>& reject_list);
 

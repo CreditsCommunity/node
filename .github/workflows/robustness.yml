@@ -320,6 +320,15 @@ jobs:
           # node at the head it refuses them, and it must be back in the rounds within about two rounds
           - name: net-bad-round-sigs
             env: BADSIGS_NODE=3 BADSIGS_AT=200 BADSIGS_PCT=10 RESTART_AT=0
+          # the broadcast does not reach n9 for 20 % of the rounds until it asks (test-build hook), as the
+          # mainnet node whose next round package came 5-9 s late and which was then gray-listed
+          # (2026-12-12): it must ask within a fraction of a second, keep up and stay out of the gray list
+          - name: net-late-round-package
+            env: NODES=9 TRUSTED_NODES=7 LATE_NODE=9 LATE_AT=200 LATE_PCT=20 RESTART_AT=0
+          # the same with the official behaviour (no early ask), as a baseline: figures only
+          - name: net-late-round-package-official
+            env: NODES=9 TRUSTED_NODES=7 LATE_NODE=9 LATE_AT=200 LATE_PCT=20 LATE_EXPECT=official RESTART_AT=0
+            manual: true
           # the same fault, judged as before the own-chain signal: the node keeps lagging and no ROUND
           # LAG is confirmed (a reproduction of the blind spot; run it on a build without the signal)
           - name: net-round-lag-partial-blind
@@ -364,6 +373,17 @@ jobs:
           # all at once, on a mixed-backend network
           - name: chaos-mixed
             env: DB_BACKEND=mixed NET_FAULT=corrupt NET_FAULT_PCT=3 NET_FAULT_NODES=4,5 SLOW_NODES=6 GARBAGE_AT=200
+          # the same with only one kind of late round package ask (test builds; manual, to tell apart their
+          # effect on the official nodes of a mixed network)
+          - name: chaos-mixed-ask-stage3
+            env: DB_BACKEND=mixed NET_FAULT=corrupt NET_FAULT_PCT=3 NET_FAULT_NODES=4,5 SLOW_NODES=6 GARBAGE_AT=200 CS_TEST_LATE_ASK=stage3
+            manual: true
+          - name: chaos-mixed-ask-message
+            env: DB_BACKEND=mixed NET_FAULT=corrupt NET_FAULT_PCT=3 NET_FAULT_NODES=4,5 SLOW_NODES=6 GARBAGE_AT=200 CS_TEST_LATE_ASK=message
+            manual: true
+          - name: chaos-mixed-ask-start
+            env: DB_BACKEND=mixed NET_FAULT=corrupt NET_FAULT_PCT=3 NET_FAULT_NODES=4,5 SLOW_NODES=6 GARBAGE_AT=200 CS_TEST_LATE_ASK=start
+            manual: true
           # every block database, full and pruned, in one network (n4-n6 pruned; n8 joins from a
           # snapshot of n5); then the same network with crashes of the pruned BerkeleyDB node, and
           # with a power cut and packet corruption

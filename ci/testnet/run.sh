@@ -310,6 +310,17 @@
 #        normal node it takes them unverified. It must refuse at least once, start a round again at
 #        most 3 rounds after each refused one, within 2 s of the other nodes starting that round, and
 #        follow at least 90 % of the median rounds of the others
+#        LATE_NODE (default 0 = off): the broadcast does not reach that node for part of the rounds, as
+#        the mainnet node whose next round package came 5-9 s late (2026-12-12): from block LATE_AT
+#        (default 200) the round tables of LATE_PCT % of the rounds (default 20) are dropped until the
+#        node asks for them (CS_TEST_LATE_ROUNDS, test network builds). A confidant that gets its round
+#        package late misses the round's stages 1-2 and is gray-listed for 1000 rounds. LATE_EXPECT=ask
+#        (default): the node asks for a late round package (a round+1 message, 400 ms after its stage 3,
+#        or an average round after the round start) and, for LATE_MINUTES (default 15) after LATE_AT,
+#        starts at least 75 % of the median rounds (a held-back round costs a test round of 0.5 s or two),
+#        starts the held-back rounds it reaches within 1 s of the others (median) and has at most 1
+#        gray-listing per 20 held-back rounds; LATE_EXPECT=official (CS_TEST_NO_LATE_ASK, the official behaviour): only
+#        the figures are printed, as a baseline
 #        PARTIAL_NODE (default 0 = off): that node receives only part of the rounds, as the mainnet node
 #        of 2026-11-27 that got a quarter of the round packages and kept its head by SYNC for 17 hours
 #        with a ROUND LAG never confirmed: from block PARTIAL_AT (default 300) it drops the round tables
@@ -481,6 +492,11 @@ INFLATED_ROUNDS_SECONDS=${INFLATED_ROUNDS_SECONDS:-900}
 BADSIGS_NODE=${BADSIGS_NODE:-0}
 BADSIGS_AT=${BADSIGS_AT:-200}
 BADSIGS_PCT=${BADSIGS_PCT:-10}
+LATE_NODE=${LATE_NODE:-0}
+LATE_AT=${LATE_AT:-200}
+LATE_PCT=${LATE_PCT:-20}
+LATE_EXPECT=${LATE_EXPECT:-ask}
+LATE_MINUTES=${LATE_MINUTES:-15}
 PARTIAL_NODE=${PARTIAL_NODE:-0}
 PARTIAL_AT=${PARTIAL_AT:-300}
 PARTIAL_PCT=${PARTIAL_PCT:-75}
@@ -1038,6 +1054,8 @@ start_node() {
         && { [ "$i" -ne "$RESET_NODE" ] || export CS_TEST_RESET_AT_SEQ="$RESET_AT_SEQ"; } \
         && { [ "$i" -ne "$PARTIAL_NODE" ] || export CS_TEST_DROP_ROUNDS="$PARTIAL_AT,$PARTIAL_PCT"; } \
         && { [ "$i" -ne "$BADSIGS_NODE" ] || export CS_TEST_BAD_ROUND_SIGS="$BADSIGS_AT,$BADSIGS_PCT"; } \
+        && { [ "$i" -ne "$LATE_NODE" ] || export CS_TEST_LATE_ROUNDS="$LATE_AT,$LATE_PCT"; } \
+        && { [ "$i" -ne "$LATE_NODE" ] || [ "$LATE_EXPECT" != official ] || export CS_TEST_NO_LATE_ASK=1; } \
         && exec "$bin" --db-path db --config-file config.ini ${!extra_var:-} </dev/null >> stdout.log 2>&1) &
     PIDS[$i]=$!
     # a slow or faulty node runs in its own cgroup: a CPU quota for a slow one, and its packets are
@@ -1412,6 +1430,7 @@ INFLATED_PID=
 inflated_from=""          # node.log time when inflated_rounds.py started
 reset_seen=0              # RESET_NODE: when it had stored the last block of RESET_AT_SEQ (epoch s)
 partial_from=0            # PARTIAL_NODE: when it passed PARTIAL_AT (epoch s)
+late_from=0               # LATE_NODE: when it passed LATE_AT (epoch s)
 partial_lifted=0          # PARTIAL_NODE: when its network reset lifted the fault (epoch s)
 sameport_at=0             # SAMEPORT_NODE: when the second node started (epoch s), 0 before
 sameport_stamp=""
@@ -2118,6 +2137,10 @@ while :; do
         partial_from=$(date +%s)
         echo "partial reception: n$PARTIAL_NODE is past block $PARTIAL_AT and drops the round tables of $PARTIAL_PCT % of the rounds, at sequence $min"
     fi
+    if [ "$LATE_NODE" -gt 0 ] && [ "$late_from" -eq 0 ] && [ "$(seq_of "$LATE_NODE")" -ge "$LATE_AT" ] 2>/dev/null; then
+        late_from=$(date +%s)
+        echo "late rounds: n$LATE_NODE is past block $LATE_AT and gets the round tables of $LATE_PCT % of the rounds only when it asks, at sequence $min"
+    fi
     if [ "$PARTIAL_NODE" -gt 0 ] && [ "$partial_lifted" -eq 0 ] && grep -aq 'test fault lifted' "$WORK/n$PARTIAL_NODE/node.log" 2>/dev/null; then
         partial_lifted=$(date +%s)
         echo "partial reception: n$PARTIAL_NODE reset its network (ROUND LAG) and the fault is lifted, at sequence $min"
@@ -2649,6 +2672,7 @@ PY
         && { [ "$PARTIAL_NODE" -eq 0 ] \
              || { [ "$PARTIAL_EXPECT" = reset ] && [ "$partial_lifted" -gt 0 ] && [ "$(date +%s)" -ge $((partial_lifted + 60 + PARTIAL_CHECK_MINUTES * 60 + 10)) ]; } \
              || { [ "$PARTIAL_EXPECT" != reset ] && [ "$partial_from" -gt 0 ] && [ "$(date +%s)" -ge $((partial_from + PARTIAL_LAG_MINUTES * 60)) ]; }; } \
+        && { [ "$LATE_NODE" -eq 0 ] || { [ "$late_from" -gt 0 ] && [ "$(date +%s)" -ge $((late_from + LATE_MINUTES * 60 + 10)) ]; }; } \
         && { [ "$SAMEPORT_NODE" -eq 0 ] || { [ "$sameport_at" -gt 0 ] && [ "$(date +%s)" -ge $((sameport_at + SAMEPORT_MINUTES * 60)) ]; }; }; then break; fi
     if [ "$(date +%s)" -ge "$deadline" ]; then
         [ "$OFFICIAL_PARTITION_AT" -eq 0 ] || reorg_report
@@ -3099,6 +3123,91 @@ print(f"BADSIGS RESULT: n{x}: " + ("PASS" if not problems else "PROBLEMS: " + ";
 sys.exit(1 if problems else 0)
 PY
     [ "$badsigs_status" -eq 0 ] || { echo "FAIL: n$BADSIGS_NODE did not recover from refused round packages as expected"; exit 1; }
+fi
+
+# LATE_NODE: round packages that do not reach a node until it asks; the node must ask in time
+if [ "$LATE_NODE" -gt 0 ]; then
+    late_status=0
+    python3 - "$WORK" "$NODES" "$LATE_NODE" "$LATE_AT" "$LATE_EXPECT" "$LATE_MINUTES" <<'PY' || late_status=$?
+import datetime, re, sys
+work, nodes, x, at, expect, minutes = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), int(sys.argv[4]), sys.argv[5], int(sys.argv[6])
+def stamp(line):
+    return line[1:27]
+def ts(st):
+    return datetime.datetime.strptime(st, "%Y-%m-%d %H:%M:%S.%f")
+def header_round(line):
+    m = re.search(r"=====+ R-([0-9']+)\.", line)
+    return int(m.group(1).replace("'", "")) if m else None
+def num(s):
+    return int(s.replace("'", ""))
+lines = open(f"{work}/n{x}/node.log", errors="replace").read().splitlines()
+start = None
+for l in lines:
+    m = re.search(r"Last written sequence = ([0-9']+)", l)
+    if m and num(m.group(1)) >= at:
+        start = stamp(l)
+        break
+if start is None:
+    print(f"LATE RESULT: n{x} never reached block {at}")
+    sys.exit(1)
+last = next(stamp(l) for l in reversed(lines) if l.startswith("[2"))
+end_t = min(ts(start) + datetime.timedelta(minutes=minutes), ts(last))
+end = end_t.strftime("%Y-%m-%d %H:%M:%S.%f")
+def inside(l):
+    return start <= stamp(l) <= end
+dropped = {num(m.group(1)) for l in lines if inside(l) for m in [re.search(r"round table R-([0-9']+) dropped until requested", l)] if m}
+asks = [l for l in lines if inside(l) and "not received" in l and ": asking " in l]
+asks_stage3 = sum(1 for l in asks if "after stage 3" in l)
+gray = sum(1 for l in lines if inside(l) and "OWN KEY gray-listed" in l)
+mine_start = {}
+for l in lines:
+    r = header_round(l)
+    if r is not None and inside(l):
+        mine_start.setdefault(r, ts(stamp(l)))
+started = {}
+counts = []
+for i in range(1, nodes + 1):
+    if i == x:
+        continue
+    n = 0
+    for l in open(f"{work}/n{i}/node.log", errors="replace"):
+        r = header_round(l)
+        if r is not None and start <= l[1:27] <= end:
+            started.setdefault(r, []).append(ts(l[1:27]))
+            n += 1
+    counts.append(n)
+counts.sort()
+med = counts[len(counts) // 2] if counts else 0
+behind = []
+for r in sorted(dropped):
+    if r in mine_start and started.get(r):
+        o = sorted(started[r])
+        behind.append((mine_start[r] - o[len(o) // 2]).total_seconds())
+missed = sum(1 for r in dropped if r not in mine_start)
+behind.sort()
+def pct(v, p):
+    return v[min(len(v) - 1, int(len(v) * p))] if v else None
+print(f"LATE: n{x} {start} -> {end}: {len(dropped)} round tables held back, {len(asks)} asks ({asks_stage3} after stage 3), "
+      f"{gray} own gray-listings, {len(mine_start)} rounds started against a median of {med}, {missed} held-back rounds never started")
+print(f"LATE: seconds behind the others' start of a held-back round: median {pct(behind, 0.5)}, p90 {pct(behind, 0.9)}, max {behind[-1] if behind else None}")
+if expect == "official":
+    print(f"LATE RESULT: n{x}: baseline (official behaviour), not judged")
+    sys.exit(0)
+problems = []
+if len(dropped) < 10:
+    problems.append(f"only {len(dropped)} round tables held back: the fault did not act")
+if not asks:
+    problems.append("the node never asked for a late round package")
+if med and len(mine_start) * 100 < med * 75:
+    problems.append(f"{len(mine_start)} rounds against a median of {med}")
+if behind and pct(behind, 0.5) > 1.0:
+    problems.append(f"median {pct(behind, 0.5):.2f} s behind the others on held-back rounds")
+if gray * 20 > max(len(dropped), 20):
+    problems.append(f"{gray} own gray-listings for {len(dropped)} held-back rounds")
+print(f"LATE RESULT: n{x}: " + ("PASS" if not problems else "PROBLEMS: " + "; ".join(problems)))
+sys.exit(1 if problems else 0)
+PY
+    [ "$late_status" -eq 0 ] || { echo "FAIL: n$LATE_NODE did not get its late round packages in time"; exit 1; }
 fi
 
 # ROUND_LAG_NONE: a healthy network has no ROUND LAG and no network reset
