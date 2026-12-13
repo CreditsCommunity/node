@@ -369,6 +369,17 @@ jobs:
           # all at once, on a mixed-backend network
           - name: chaos-mixed
             env: DB_BACKEND=mixed NET_FAULT=corrupt NET_FAULT_PCT=3 NET_FAULT_NODES=4,5 SLOW_NODES=6 GARBAGE_AT=200
+          # the same with only one kind of late round package ask (test builds; manual, to tell apart their
+          # effect on the official nodes of a mixed network)
+          - name: chaos-mixed-ask-stage3
+            env: DB_BACKEND=mixed NET_FAULT=corrupt NET_FAULT_PCT=3 NET_FAULT_NODES=4,5 SLOW_NODES=6 GARBAGE_AT=200 CS_TEST_LATE_ASK=stage3
+            manual: true
+          - name: chaos-mixed-ask-message
+            env: DB_BACKEND=mixed NET_FAULT=corrupt NET_FAULT_PCT=3 NET_FAULT_NODES=4,5 SLOW_NODES=6 GARBAGE_AT=200 CS_TEST_LATE_ASK=message
+            manual: true
+          - name: chaos-mixed-ask-start
+            env: DB_BACKEND=mixed NET_FAULT=corrupt NET_FAULT_PCT=3 NET_FAULT_NODES=4,5 SLOW_NODES=6 GARBAGE_AT=200 CS_TEST_LATE_ASK=start
+            manual: true
           # every block database, full and pruned, in one network (n4-n6 pruned; n8 joins from a
           # snapshot of n5); then the same network with crashes of the pruned BerkeleyDB node, and
           # with a power cut and packet corruption

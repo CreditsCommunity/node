@@ -5380,6 +5380,15 @@ void Node::askLateRoundPackage(cs::PublicKeys respondents, cs::RoundNumber round
     if (noLateAsk) {
         return;
     }
+    // CS_TEST_LATE_ASK=stage3,message,start: only these kinds of ask (to tell their effects apart)
+    static const std::string onlyKinds = std::getenv("CS_TEST_LATE_ASK") ? std::getenv("CS_TEST_LATE_ASK") : "";
+    if (!onlyKinds.empty()) {
+        const std::string r(reason);
+        const char* kind = r.find("stage 3") != std::string::npos ? "stage3" : r.find("message") != std::string::npos ? "message" : "start";
+        if (("," + onlyKinds + ",").find(std::string(",") + kind + ",") == std::string::npos) {
+            return;
+        }
+    }
 #endif
     // once per round, whichever thread comes first
     if (!noteRoundAsked(lateRoundAsked_, round)) {
