@@ -4,12 +4,15 @@ name: Rerun unacquired jobs
 # with no runner and no steps ("The job was not acquired by Runner of type hosted even after multiple
 # attempts") and the whole run fails. Such a job never ran any code, so rerunning it is safe. This
 # workflow reruns the failed jobs of a run only when every failed job is of that kind, at most twice
-# per run. A job that ran and failed is never rerun here.
+# per run. A job that ran and failed is never rerun here, except a job that only compares what the
+# others produced (`Compare the digests` of the platform check), which fails whenever one of them
+# never ran: it is rerun with them.
 on:
   workflow_run:
     workflows:
       - Build node (Windows, macOS)
       - Testnet (macOS, Windows)
+      - Platform consensus check
     types: [completed]
 
 permissions:
@@ -32,9 +35,11 @@ jobs:
           bad=$(jq '[.jobs[] | select(.conclusion == "failure" or .conclusion == "cancelled")]' <<<"$jobs")
           total=$(jq 'length' <<<"$bad")
           unacquired=$(jq '[.[] | select((.steps | length) == 0 and (.runner_name // "") == "")] | length' <<<"$bad")
+          # jobs that only compare the results of the others: they fail when one of those never ran
+          downstream=$(jq '[.[] | select(.name == "Compare the digests" and ((.steps | length) > 0))] | length' <<<"$bad")
           jq -r '.[] | "\(.name): \(.conclusion), steps \(.steps | length), runner \(.runner_name // "none")"' <<<"$bad"
-          if [ "$total" -eq 0 ] || [ "$unacquired" -ne "$total" ]; then
-            echo "Not only unacquired jobs failed ($unacquired of $total): no rerun."
+          if [ "$total" -eq 0 ] || [ "$unacquired" -eq 0 ] || [ $((unacquired + downstream)) -ne "$total" ]; then
+            echo "Not only unacquired jobs failed ($unacquired unacquired, $downstream comparison, of $total): no rerun."
             exit 0
           fi
           echo "All $total failed jobs never got a runner: rerunning them (attempt $((ATTEMPT + 1)))."
