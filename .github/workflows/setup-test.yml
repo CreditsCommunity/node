@@ -82,7 +82,7 @@ jobs:
           mkdir packages
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir packages --pattern "$PACKAGE"
           pkg=$(ls packages/$PACKAGE | grep -v glibc | head -1)
-          case "$pkg" in *.zip) unzip -q "$pkg" ;; *) tar -xzf "$pkg" ;; esac
+          case "$pkg" in *.zip) python -m zipfile -e "$pkg" . ;; *) tar -xzf "$pkg" ;; esac
           if [ "${{ matrix.os }}" = windows ]; then
             cp packaging/setup/setup.bat packaging/setup/setup.ps1 csnode/
           else

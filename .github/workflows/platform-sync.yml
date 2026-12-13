@@ -182,7 +182,7 @@ jobs:
           test -n "$pkg"
           echo "package $pkg"
           case "$pkg" in
-            *.zip) unzip -q "$pkg" ;;
+            *.zip) python -m zipfile -e "$pkg" . ;;  # no unzip on the Windows runners since 2026-12
             *) tar -xzf "$pkg" ;;
           esac
           cp csnode/config.pruned.ini csnode/config.ini
