@@ -6,7 +6,7 @@ consensus with them. This page lists what it adds; each item links the pull requ
 The full list of changes is in [CHANGES.md](CHANGES.md), the operational details in
 [differences.md](differences.md).
 
-Everything listed here is in release 4.2.532-community.20.3 or earlier.
+Everything listed here is in release 4.2.532-community.20.4 or earlier.
 
 ## Storage
 
@@ -184,8 +184,14 @@ Everything listed here is in release 4.2.532-community.20.3 or earlier.
   10 minutes, it logs `ROUND LAG` and rebuilds its network connections, with backoff and never while
   FORK HELD. The Docker healthcheck reports unhealthy while the lag lasts. When the neighbours'
   announcements are too stale to confirm it, the node's own chain does: blocks that keep coming by
-  SYNC while the node starts few rounds.
-  [#198](https://github.com/CreditsCommunity/node/pull/198), [#206](https://github.com/CreditsCommunity/node/pull/206)
+  SYNC while the node starts few rounds. A node catching up from far behind (an initial sync) is
+  not a lag.
+  [#198](https://github.com/CreditsCommunity/node/pull/198), [#206](https://github.com/CreditsCommunity/node/pull/206), [#213](https://github.com/CreditsCommunity/node/pull/213)
+- **A late round package is asked for.** The broadcast of a round package can miss a node, which
+  then waited seconds for it; a confidant that started the round late was gray-listed for 1000
+  rounds. The node now asks for the package shortly after a message of the next round, after its
+  own stage 3, or after an average round with no new round; the official nodes answer.
+  [#216](https://github.com/CreditsCommunity/node/pull/216)
 - **The sides of a network partition find each other again.** A node remembers the peers it lost
   in a cut after they had answered it and pings them again with backoff, contacts the boot nodes
   missing from its routing table every 10 minutes, and asks routing-table peers that are not yet
