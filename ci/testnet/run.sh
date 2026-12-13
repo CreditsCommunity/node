@@ -3149,7 +3149,8 @@ for l in lines:
 if start is None:
     print(f"LATE RESULT: n{x} never reached block {at}")
     sys.exit(1)
-end_t = min(ts(start) + datetime.timedelta(minutes=minutes), ts(stamp(lines[-1])))
+last = next(stamp(l) for l in reversed(lines) if l.startswith("[2"))
+end_t = min(ts(start) + datetime.timedelta(minutes=minutes), ts(last))
 end = end_t.strftime("%Y-%m-%d %H:%M:%S.%f")
 def inside(l):
     return start <= stamp(l) <= end
