@@ -44,6 +44,8 @@ lines under the new release.
 
 | PR | Change |
 |---|---|
+| #219 | ci: zips are unpacked with `python -m zipfile` in platform-sync, mainnet-join, setup-test and testnet-platforms: the Windows runner image no longer has `unzip`, and the platform check of the community.20.4 release failed on it (run 49093327564). No node change |
+| #220 | ci: a manual platform-sync run takes the packages of a Release run whose two packaging jobs succeeded, not only of a run that succeeded as a whole; the community.20.4 packages were checked that way after #219 (run 49097185847: Linux, Windows and macOS logged the same digests) and the Windows and macOS packages published. No node change |
 
 ## community.20.4 — 2026-12-13
 
