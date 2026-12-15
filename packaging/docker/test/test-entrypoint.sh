@@ -141,6 +141,16 @@ sed -i 's#^executor_command=.*#executor_command=/opt/credits/ojdkbuild/java-11-o
 out=$(run "$d" -e CREDITS_SNAPSHOT=off)
 grep -qx 'executor_command=/opt/credits/ojdkbuild/java-11-openjdk-11.0.4/bin/java -Xmx1g -XX:MaxMetaspaceSize=256m @/opt/credits/contract-executor.args' "$d/config.ini" \
     && grep -q 'executor_command updated' <<<"$out" && grep -q '; operator note' "$d/config.ini" || { grep executor_command "$d/config.ini"; fail "executor_command not migrated"; }
+# an older image's executor_commit_max is raised to the build of this image's template, a higher one kept
+want=$(sed -n 's/^executor_commit_max=//p' "$d/config.ini" | head -1)
+sed -i 's/^executor_commit_max=.*/executor_commit_max=1558/' "$d/config.ini"
+out=$(run "$d" -e CREDITS_SNAPSHOT=off)
+grep -qx "executor_commit_max=$want" "$d/config.ini" && grep -q 'executor_commit_max raised' <<<"$out" \
+    || { grep executor_commit_max "$d/config.ini"; fail "executor_commit_max not raised to $want"; }
+sed -i 's/^executor_commit_max=.*/executor_commit_max=99999/' "$d/config.ini"
+run "$d" -e CREDITS_SNAPSHOT=off >/dev/null
+grep -qx 'executor_commit_max=99999' "$d/config.ini" || fail "a higher executor_commit_max lowered"
+sed -i "s/^executor_commit_max=.*/executor_commit_max=$want/" "$d/config.ini"
 sed -i 's#^executor_command=.*#executor_command=/data/my-java -jar /data/other/contract-executor.jar#' "$d/config.ini"
 run "$d" -e CREDITS_SNAPSHOT=off >/dev/null
 grep -qx 'executor_command=/data/my-java -jar /data/other/contract-executor.jar' "$d/config.ini" || fail "another executor's command changed"

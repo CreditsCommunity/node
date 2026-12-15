@@ -141,10 +141,25 @@ migrate_executor_command() {
         }
         print substr(out, 2)
     }')
+    follow_executor_build
     [ "$new" != "$cur" ] || return 0
     awk -v cmd="$new" '/^executor_command=/ && !done { print "executor_command=" cmd; done = 1; next } { print }' config.ini > config.ini.new
     mv config.ini.new config.ini
     log "config.ini: executor_command updated for this image's executor ($launch)"
+}
+
+# the node starts an executor only within [executor_commit_min, executor_commit_max]: a config.ini
+# that runs the image's own executor accepts at least the build the image ships (the value of the
+# image's template). A higher value an operator set is kept
+follow_executor_build() {
+    local want cur
+    want=$(sed -n 's/^executor_commit_max=//p' "$OPT/config.ini.template" | head -1 | tr -d '\r')
+    cur=$(sed -n 's/^executor_commit_max=//p' config.ini | head -1 | tr -d '\r')
+    [ -n "$want" ] && [ -n "$cur" ] || return 0
+    [ "$cur" -lt "$want" ] 2>/dev/null || return 0
+    awk -v v="$want" '/^executor_commit_max=/ && !done { print "executor_commit_max=" v; done = 1; next } { print }' config.ini > config.ini.new
+    mv config.ini.new config.ini
+    log "config.ini: executor_commit_max raised from $cur to $want for this image's executor"
 }
 
 # config.ini from the package's template: no [storage] section from the template, ports, absolute
