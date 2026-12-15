@@ -189,12 +189,20 @@ berkeleydb target has to grow from its first record.
 
 | Source | Peak use |
 |---|---|
-| berkeleydb | the database plus one batch and the compaction space: about 1 GB beyond the database on mainnet |
+| berkeleydb | the database plus one batch and the compaction space: about 1 GB beyond the database on mainnet, when the space is short (see below) |
 | lmdb | about the old plus the whole new database: its files do not shrink until the conversion ends |
 | rocksdb | the old database plus the new one, which is up to 4 times larger in lmdb or berkeleydb (RocksDB compresses its blocks: 3.3 GB became 11.6 GB in berkeleydb on mainnet) |
 
 The node estimates the peak before starting and stops (exit 3) when the free space is lower,
 naming both numbers.
+
+BerkeleyDB gives the space of converted blocks back only through compaction, and on a large file
+one compaction is a pass over the whole file: on a 736 GB database it ran for hours after a single
+batch. The node therefore compacts after a batch only when less than 32 GB is free on the volume of
+`db/` (`compacting the berkeleydb database (... MB free, below ... MB)`); with more free space the old
+file keeps its size until the end, when it is deleted, and the new database grows next to it. Below
+4 GB free the conversion pauses after the batch (`paused: ... MB free ...`, exit 0) instead of filling
+the disk: free some space, and the next start resumes it.
 
 ### Time
 

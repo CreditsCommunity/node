@@ -237,6 +237,14 @@ uint64_t estimatePeakBytes(const std::string& dbPath, const std::string& from, c
     return 2 * perBlock * std::min<uint64_t>(batch, blocks) + kMargin;
 }
 
+// free bytes on the volume of db/ (or the test's figure); unknown counts as plenty
+static uint64_t freeBytes(const Options& opt) {
+    if (opt.freeSpace) return opt.freeSpace();
+    std::error_code ec;
+    const auto info = fs::space(opt.dbPath, ec);
+    return ec ? UINT64_MAX : uint64_t(info.available);
+}
+
 Result run(const Options& opt) {
     const auto started = std::chrono::steady_clock::now();
     Result r;
@@ -457,8 +465,16 @@ Result run(const Options& opt) {
         // conversion, resumable, rather than leaving its removals undurable.
         int64_t nextLo = 0, nextHi = 0;
         const bool more = nextBatch(st, opt.batch, nextLo, nextHi);
+        uint64_t freeNow = 0;
         if (more) {
-            if (!oldDb->compact()) say(opt, "compaction of the " + opt.from + " database failed: " + oldDb->last_error_message());
+            freeNow = freeBytes(opt);
+            // compaction gives space back but walks the whole old file: only when the space runs short
+            if (freeNow < opt.compactBelowFree) {
+                say(opt, "compacting the " + opt.from + " database (" + std::to_string(freeNow >> 20) + " MB free, below " +
+                             std::to_string(opt.compactBelowFree >> 20) + " MB): this can take long on a large file");
+                if (!oldDb->compact()) say(opt, "compaction of the " + opt.from + " database failed: " + oldDb->last_error_message());
+                freeNow = freeBytes(opt);
+            }
             if (!oldDb->checkpoint()) return failed(r, "cannot checkpoint the " + opt.from + " database: " + oldDb->last_error_message());
         }
         if (opt.hook) opt.hook(Step::Removed, uint32_t(lo), uint32_t(hi));
@@ -468,6 +484,11 @@ Result run(const Options& opt) {
         if (more && opt.stopRequested && opt.stopRequested()) {
             r.stopped = true;
             return failed(r, "stopped on request, the conversion resumes at the next start");
+        }
+        if (more && freeNow < opt.pauseBelowFree) {
+            r.stopped = true;
+            return failed(r, "paused: " + std::to_string(freeNow >> 20) + " MB free on the volume of " + opt.dbPath + ", below " +
+                                 std::to_string(opt.pauseBelowFree >> 20) + " MB; free some space, the conversion resumes at the next start");
         }
     }
 

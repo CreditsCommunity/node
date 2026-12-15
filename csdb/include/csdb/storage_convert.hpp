@@ -23,6 +23,13 @@ struct Options {
     // tests and test-network builds: throw (or raise SIGKILL) to simulate a crash at a step
     std::function<void(Step, uint32_t lo, uint32_t hi)> hook;
     std::function<bool()> stopRequested;                        // checked between batches
+    // A berkeleydb source gives the space of converted blocks back only through compaction, which on
+    // a large file is one long pass over it per call. It runs after a batch only when the free space
+    // on db/'s volume is below compactBelowFree; below pauseBelowFree the conversion stops after the
+    // batch, resumable, instead of filling the disk. freeSpace (tests) replaces the volume's figure.
+    uint64_t compactBelowFree = uint64_t(32) << 30;
+    uint64_t pauseBelowFree = uint64_t(4) << 30;
+    std::function<uint64_t()> freeSpace;
     std::function<void(const std::string&)> log;
 };
 

@@ -814,3 +814,53 @@ TEST(Convert, AnUnopenableSourceBeforeTheContractsAreCopiedSaysSo) {
     EXPECT_TRUE(fs::exists(dir / ".convert-new"));
     fs::remove_all(dir);
 }
+
+// A berkeleydb source is compacted after a batch only when the free space runs short (a pass over a
+// large file takes hours); below the pause threshold the conversion stops after the batch, resumable
+TEST(Convert, CompactsOnlyWhenSpaceIsShortAndPausesBeforeTheDiskFills) {
+    const auto chain = makeChain(0, 200);
+    auto countCompactions = [](const std::vector<std::string>& log) {
+        return std::count_if(log.begin(), log.end(), [](const std::string& l) { return l.rfind("compacting the berkeleydb database", 0) == 0; });
+    };
+    {
+        const auto dir = writeDb("berkeleydb", "compact_plenty", chain);
+        auto o = opts(dir, "berkeleydb", "rocksdb");
+        o.freeSpace = [] { return uint64_t(1) << 40; };
+        std::vector<std::string> log;
+        o.log = [&](const std::string& line) { log.push_back(line); };
+        auto r = csdb::convert::run(o);
+        ASSERT_TRUE(r.ok) << r.error;
+        EXPECT_EQ(countCompactions(log), 0);
+        expectSame("rocksdb", dir, chain);
+        fs::remove_all(dir);
+    }
+    {
+        const auto dir = writeDb("berkeleydb", "compact_short", chain);
+        auto o = opts(dir, "berkeleydb", "rocksdb");
+        o.freeSpace = [] { return uint64_t(10) << 30; };        // below 32 GB, above 4 GB
+        std::vector<std::string> log;
+        o.log = [&](const std::string& line) { log.push_back(line); };
+        auto r = csdb::convert::run(o);
+        ASSERT_TRUE(r.ok) << r.error;
+        EXPECT_EQ(countCompactions(log), 5);                    // after every batch but the last (6 batches of 37)
+        expectSame("rocksdb", dir, chain);
+        fs::remove_all(dir);
+    }
+    {
+        const auto dir = writeDb("berkeleydb", "compact_pause", chain);
+        auto o = opts(dir, "berkeleydb", "rocksdb");
+        o.freeSpace = [] { return uint64_t(1) << 30; };         // below 4 GB: pause after the first batch
+        auto r = csdb::convert::run(o);
+        EXPECT_FALSE(r.ok);
+        EXPECT_TRUE(r.stopped);
+        EXPECT_NE(r.error.find("paused"), std::string::npos) << r.error;
+        csdb::convert::State st;
+        ASSERT_TRUE(csdb::convert::readState(dir.string(), st));
+        EXPECT_EQ(st.doneDownTo, 163);                          // 199..163 converted
+        o.freeSpace = [] { return uint64_t(1) << 40; };         // space freed: it resumes and finishes
+        r = csdb::convert::run(o);
+        ASSERT_TRUE(r.ok) << r.error;
+        expectSame("rocksdb", dir, chain);
+        fs::remove_all(dir);
+    }
+}
