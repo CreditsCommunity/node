@@ -45,6 +45,15 @@ lines under the new release.
 | PR | Change |
 |---|---|
 
+## community.20.5.1 — 2026-12-15
+
+Release 20.5.1 fixes the Docker image of 20.5: a container updated from an earlier image kept `executor_commit_max=1558` and refused the new executor (build 1567), so it ran no contract (#226). The node binary, the executor and the packages' `config.ini` are those of 20.5. Docker users on 20.5 should update the image or set `executor_commit_max=1567` in `config.ini`.
+
+| PR | Change |
+|---|---|
+| release | community.20.5.1, a point release of 20: `MINOR_NODE_VERSION` stays 20, the package and the tag carry 4.2.532-community.20.5.1 |
+| #226 | packaging: the Docker entrypoint raises `executor_commit_max` with the image's executor. A `config.ini` written by an earlier image kept 1558 while the 20.5 image ships build 1567: the entrypoint updated the launch line, but the node refused the executor (`Executor commit number: 1567 is out of range (1518 .. 1558)`) and ran no contract. When `executor_command` starts the image's own executor, the value is raised to the image's template; a higher one is kept. The entrypoint test covers both. No node change |
+
 ## community.20.5 — 2026-12-15
 
 Release 20.5 is a point release of 20: the protocol and the announced minor version (20) are unchanged. It ships the contract executor executor-community-4 (build 1567), a hardened executor that starts as a Java module (#224): the packages, the guided set-up and the Docker image start it the new way, and contract results stay those of build 1518. Upgrading is recommended for every node that runs contracts. An existing install upgraded by hand needs the package's `contract-executor-core.jar`, `contract-executor.args` and `executor_command` (or the set-up run again); `executor_commit_max` must accept build 1567.
