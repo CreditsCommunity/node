@@ -6,7 +6,7 @@ consensus with them. This page lists what it adds; each item links the pull requ
 The full list of changes is in [CHANGES.md](CHANGES.md), the operational details in
 [differences.md](differences.md).
 
-Everything listed here is in release 4.2.532-community.20.4 or earlier.
+Everything listed here is in release 4.2.532-community.20.5 or earlier.
 
 ## Storage
 
@@ -98,8 +98,9 @@ Everything listed here is in release 4.2.532-community.20.4 or earlier.
   [#196](https://github.com/CreditsCommunity/node/pull/196)
 - **A dependable contract executor.** Races and lost connections between the node and its executor
   are fixed, the executor starts as soon as it answers, and several nodes on one machine no longer
-  stop each other's executors.
-  [#28](https://github.com/CreditsCommunity/node/pull/28), [#29](https://github.com/CreditsCommunity/node/pull/29),
+  stop each other's executors. Since 20.5 the packages ship a hardened executor that starts as a
+  Java module with a fixed set of JVM options (`contract-executor.args`).
+  [#224](https://github.com/CreditsCommunity/node/pull/224), [#28](https://github.com/CreditsCommunity/node/pull/28), [#29](https://github.com/CreditsCommunity/node/pull/29),
   [#30](https://github.com/CreditsCommunity/node/pull/30), [#31](https://github.com/CreditsCommunity/node/pull/31),
   [#32](https://github.com/CreditsCommunity/node/pull/32), [#33](https://github.com/CreditsCommunity/node/pull/33),
   [#73](https://github.com/CreditsCommunity/node/pull/73)

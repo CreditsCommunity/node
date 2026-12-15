@@ -44,9 +44,18 @@ lines under the new release.
 
 | PR | Change |
 |---|---|
+
+## community.20.5 — 2026-12-15
+
+Release 20.5 is a point release of 20: the protocol and the announced minor version (20) are unchanged. It ships the contract executor executor-community-4 (build 1567), a hardened executor that starts as a Java module (#224): the packages, the guided set-up and the Docker image start it the new way, and contract results stay those of build 1518. Upgrading is recommended for every node that runs contracts. An existing install upgraded by hand needs the package's `contract-executor-core.jar`, `contract-executor.args` and `executor_command` (or the set-up run again); `executor_commit_max` must accept build 1567.
+
+| PR | Change |
+|---|---|
+| release | community.20.5, a point release of 20: `MINOR_NODE_VERSION` stays 20, the package and the tag carry 4.2.532-community.20.5 |
 | #219 | ci: zips are unpacked with `python -m zipfile` in platform-sync, mainnet-join, setup-test and testnet-platforms: the Windows runner image no longer has `unzip`, and the platform check of the community.20.4 release failed on it (run 49093327564). No node change |
 | #220 | ci: a manual platform-sync run takes the packages of a Release run whose two packaging jobs succeeded, not only of a run that succeeded as a whole; the community.20.4 packages were checked that way after #219 (run 49097185847: Linux, Windows and macOS logged the same digests) and the Windows and macOS packages published. No node change |
 | #222 | ci: `rerun-unacquired` also reruns the Platform consensus check when a sync job never got a runner (the scheduled check of 2026-12-13 failed so: macOS not acquired, then `Compare the digests` had no macOS digests); the comparison job is rerun with it. No node change |
+| #224 | packaging, api, ci: the packages ship executor-community-4 (build 1567), which starts as the Java module `com.credits.contract.executor`: `executor_command` ends with `@contract-executor.args`, an @argfile next to the jars made for each package's JDK (`packaging/executor-args.sh`); the executor exits with code 4 when started otherwise (e.g. `java -jar`). The set-up downloads the core jar and makes the launch follow the jars in the folder (both ways); the Docker entrypoint writes the image's launch; the executor manager also finds a module launch (jps `ExecutorApp`) and reads only whole pids. The official `config.ini` (`-jar`, build 1518) works unchanged. CI: the test network and the harness launch module executors and can mix both; contract test networks with build 1518 on the odd nodes and build 1567 on the even ones, also with official even nodes, passed. No consensus change: contract results as build 1518 |
 
 ## community.20.4 — 2026-12-13
 
