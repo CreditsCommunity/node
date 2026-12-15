@@ -6,7 +6,7 @@ consensus with them. This page lists what it adds; each item links the pull requ
 The full list of changes is in [CHANGES.md](CHANGES.md), the operational details in
 [differences.md](differences.md).
 
-Everything listed here is in release 4.2.532-community.20.5.1 or earlier.
+Everything listed here is in release 4.2.532-community.20.5.2 or earlier.
 
 ## Storage
 

@@ -45,6 +45,15 @@ lines under the new release.
 | PR | Change |
 |---|---|
 
+## community.20.5.2 — 2026-12-15
+
+Release 20.5.2 makes the conversion of a large BerkeleyDB database practical: the old file is compacted only when the disk runs short, and the conversion pauses before it fills the disk (#228). Everything else is 20.5.1. Only operators converting a BerkeleyDB database (`--convert-db`) need it.
+
+| PR | Change |
+|---|---|
+| release | community.20.5.2, a point release of 20: `MINOR_NODE_VERSION` stays 20, the package and the tag carry 4.2.532-community.20.5.2 |
+| #228 | csdb: a berkeleydb conversion compacts only when the space runs short. A NAS converting a 736 GB BerkeleyDB database to rocksdb spent more than two hours in the compaction after its first batch, with no log line: one compaction is a pass over the whole file, and it ran after every batch (about 1,900 on mainnet). It now runs after a batch only when less than 32 GB is free on the volume of `db/` (logged before it starts); below 4 GB free the conversion pauses after the batch (resumable) instead of filling the disk. Tests for both. No consensus change |
+
 ## community.20.5.1 — 2026-12-15
 
 Release 20.5.1 fixes the Docker image of 20.5: a container updated from an earlier image kept `executor_commit_max=1558` and refused the new executor (build 1567), so it ran no contract (#226). The node binary, the executor and the packages' `config.ini` are those of 20.5. Docker users on 20.5 should update the image or set `executor_commit_max=1567` in `config.ini`.
