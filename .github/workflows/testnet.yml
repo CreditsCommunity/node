@@ -289,6 +289,11 @@ jobs:
           cp "$(ls -S ce/contract-executor/target/contract-executor-*.jar | head -1)" executor-alt/contract-executor.jar
           cp "$(ls -S ce/sc-api-support/target/sc-api-support-*.jar | head -1)" executor-alt/sc-api-support.jar
           cp "$(dirname "$EXECUTOR_JAR")/logback.xml" executor-alt/ 2>/dev/null || true
+          # an executor that runs as a Java module (its workflow publishes contract-executor-core.jar, the
+          # plain jar): run.sh starts it with the module options when the core jar is next to the jar
+          if grep -q 'contract-executor-core.jar' ce/.github/workflows/build.yml 2>/dev/null; then
+            cp "$(ls -S ce/contract-executor/target/contract-executor-*.jar | tail -1)" executor-alt/contract-executor-core.jar
+          fi
           ls -la executor-alt
           echo "EXECUTOR_JAR_ALT=$PWD/executor-alt/contract-executor.jar" >> "$GITHUB_ENV"
           echo "executor under test: commit $(git -C ce rev-parse --short HEAD), $(git -C ce rev-list --count HEAD) commits"

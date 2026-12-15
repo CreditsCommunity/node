@@ -3,6 +3,11 @@
 
 Usage: executor_harness.py --jar contract-executor.jar [--jar other.jar ...] --jdk JDK_DIR
                            [--work DIR] [--json OUT] [--only NAME,...] [--java-opt OPT ...]
+                           [--jar-java-opt N=OPT ...]
+
+A jar with contract-executor-core.jar next to it runs as a Java module, with the JVM options of
+packaging/executor-args.sh for that JDK; any other jar runs with -jar. --java-opt adds an option for
+every executor, --jar-java-opt N=OPT one for the N-th jar only (0 is the first).
 
 For every jar the harness starts the executor with a settings.properties of its own and a stub of
 the node's APIEXEC service (GetSeed, SmartContractGet, WalletBalanceGet, GetDateTime: fixed,
@@ -171,6 +176,29 @@ class NodeStub:
 # ---------------------------------------------------------------------------------------------
 # One executor process
 # ---------------------------------------------------------------------------------------------
+# modules the executor's module launch leaves out (as packaging/executor-args.sh)
+MODULES_LEFT_OUT = {"jdk.unsupported", "jdk.aot", "jdk.internal.vm.compiler", "jdk.internal.vm.compiler.management"}
+
+
+def launch_args(jar, jdk):
+    """The java arguments that start the executor jar: as a Java module when contract-executor-core.jar
+    is next to it (the options of packaging/executor-args.sh for this JDK), else with -jar."""
+    core = os.path.join(os.path.dirname(jar), "contract-executor-core.jar")
+    if not os.path.exists(core):
+        return ["-jar", jar]
+    modules = []
+    with open(os.path.join(jdk, "release")) as f:
+        for line in f:
+            if line.startswith("MODULES="):
+                modules = line.split("=", 1)[1].strip().strip('"').split()
+    modules = [m for m in modules if m not in MODULES_LEFT_OUT]
+    if "java.base" not in modules:
+        raise RuntimeError(f"no module list in {jdk}/release")
+    return ["--illegal-access=deny", "--limit-modules", ",".join(modules), "--add-modules", "ALL-DEFAULT",
+            "--add-reads", "com.credits.contract.executor=ALL-UNNAMED", "-p", core, "-cp", jar,
+            "-m", "com.credits.contract.executor/com.credits.ExecutorApp"]
+
+
 class Executor:
     def __init__(self, jar, jdk, work, java_opts=()):
         self.java_opts = list(java_opts)
@@ -194,7 +222,8 @@ class Executor:
                                   proto_factory=TBinaryProtocolFactory(), trans_factory=TBufferedTransportFactory())
         threading.Thread(target=self.server.serve, daemon=True).start()
         self.log = open(os.path.join(self.work, "executor.log"), "w")
-        self.proc = subprocess.Popen([os.path.join(self.jdk, "bin", "java"), "-Xmx512m", *self.java_opts, "-jar", self.jar],
+        self.proc = subprocess.Popen([os.path.join(self.jdk, "bin", "java"), "-Xmx512m", *self.java_opts,
+                                      *launch_args(self.jar, self.jdk)],
                                      cwd=self.work, stdout=self.log, stderr=subprocess.STDOUT)
         deadline = time.time() + 90
         while time.time() < deadline:
@@ -387,6 +416,8 @@ def main():
     parser.add_argument("--only", default="")
     parser.add_argument("--java-opt", action="append", default=[],
                         help="a JVM option for every executor, e.g. -Dcontract.executor.unbounded.code.hold.ms=20000")
+    parser.add_argument("--jar-java-opt", action="append", default=[], metavar="N=OPT",
+                        help="a JVM option for the N-th --jar only (0 is the first), e.g. 1=-Dx=y")
     args = parser.parse_args()
 
     sys.path.insert(0, HERE)
@@ -397,9 +428,17 @@ def main():
         wanted = set(args.only.split(","))
         scenarios = [s for s in scenarios if s.__name__ in wanted]
 
+    per_jar = {}
+    for item in args.jar_java_opt:
+        n, sep, opt = item.partition("=")
+        if not sep or not n.isdigit() or int(n) >= len(args.jar):
+            parser.error(f"--jar-java-opt {item!r}: expected N=OPT with N below {len(args.jar)}")
+        per_jar.setdefault(int(n), []).append(opt)
+
     runs = []
     for n, jar in enumerate(args.jar):
-        ex = Executor(jar, args.jdk, os.path.join(os.path.abspath(args.work), f"executor{n}"), args.java_opt)
+        ex = Executor(jar, args.jdk, os.path.join(os.path.abspath(args.work), f"executor{n}"),
+                      args.java_opt + per_jar.get(n, []))
         ex.start()
         c = ex.client()
         v = c.getExecutorBuildVersion(EXECUTOR_VERSION)

@@ -882,14 +882,23 @@ rounds for both).
   The Linux packages include the JDK of the official release; the Windows and macOS ones include
   Eclipse Temurin 11 (the official release has no JDK for them), in `jdk/`, and their
   `executor_command` points at it. Each package includes the community build of the contract
-  executor.
+  executor. An executor release that ships `contract-executor-core.jar` runs as a Java module with
+  a fixed set of JVM options: the package includes that jar and `contract-executor.args`, the java
+  @argfile of those options made for the package's JDK (`packaging/executor-args.sh`), and
+  `executor_command` ends with `@contract-executor.args` instead of `-jar contract-executor.jar`.
+  The guided set-up writes `executor_command` (in `config.ini` and `config.pruned.ini`) and
+  `contract-executor.args` to match the jars in the folder, so an existing folder upgraded with the
+  new jars, or switched back to the official executor (build 1518, `-jar`), keeps running contracts.
+  The Docker image does the same for a `config.ini` written by an earlier image. The node itself
+  starts whatever `executor_command` says, as the official node does.
 - **Checkpoints and snapshots are the same on every system.** A Windows or macOS node loads what a
   Linux node wrote and the other way round: the binary checkpoint files record `long` as 8 bytes
   whatever the system, and the checkpoint's text files are read and written in binary mode. On
   Linux the files are byte for byte what they were.
 - **`config.ini` in the packages.** It is the official one, with five changes:
   - `[event_report]` is commented out (it reports node events to a fixed address);
-  - `executor_commit_max` accepts the community executor;
+  - `executor_commit_max` accepts the community executor, and `executor_command` starts it the
+    way it needs (`@contract-executor.args` or `-jar contract-executor.jar`, see above);
   - `compatible_version=true`, the default of the node binary (the official file sets `false`):
     a synced block that fails the node's own transaction check is logged
     (`skip block validation`) and stored, instead of stopping the node at it for good. See

@@ -8,7 +8,9 @@
 #include <csnode/configholder.hpp>
 
 bool cs::ExecutorManager::isExecutorProcessRunning(ProcessId id) const {
-    return jpsData().find(std::to_string(id) + executorName_) != std::string::npos;
+    const auto data = jpsData();
+    return data.find(std::to_string(id) + executorName_) != std::string::npos ||
+           data.find(std::to_string(id) + executorModuleName_) != std::string::npos;
 }
 
 bool cs::ExecutorManager::isExecutorProcessRunning() const {
@@ -88,13 +90,13 @@ void cs::ExecutorManager::terminate(boost::process::pid_t pid) {
 
 std::optional<std::vector<cs::ExecutorManager::ProcessId>> cs::ExecutorManager::executorProcessIds() const {
     auto data = jpsData();
-    auto pos = data.find(executorName_);
-
-    if (pos == std::string::npos) {
+    if (data.find(executorName_) == std::string::npos && data.find(executorModuleName_) == std::string::npos) {
         return std::nullopt;
     }
 
-    std::regex regexpr("([0-9]*)" + executorName_);
+    // jps prints "<pid> <name>" lines; the output arrives with the whitespace removed, so a name is
+    // followed by the next pid or the end. The module launch is matched only as the whole name.
+    std::regex regexpr("([0-9]+)(" + executorName_ + "|" + executorModuleName_ + "(?=[0-9]|$))");
 
     auto begin = std::sregex_iterator(data.begin(), data.end(), regexpr);
     auto end = std::sregex_iterator();
@@ -106,8 +108,16 @@ std::optional<std::vector<cs::ExecutorManager::ProcessId>> cs::ExecutorManager::
     std::vector<ProcessId> results;
 
     for (; begin != end; ++begin) {
-        auto match = *begin;
-        results.push_back(std::stoi(match.str()));
+        try {
+            results.push_back(std::stoi((*begin)[1].str()));
+        }
+        catch (const std::exception&) {
+            // not a pid: ignore it
+        }
+    }
+
+    if (results.empty()) {
+        return std::nullopt;
     }
 
     return std::make_optional(std::move(results));

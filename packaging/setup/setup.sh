@@ -112,6 +112,10 @@ current() {
 # folder) and starts it only if the build the jar reports (its git commit count) is within
 # [executor_commit_min, executor_commit_max] of [api]; otherwise it stops the executor and runs no
 # contract. The official release is build 1518; community builds add fixes on top and count higher.
+# Community builds that ship contract-executor-core.jar run as a Java module with a fixed set of JVM
+# options: java reads them from contract-executor.args, which the set-up makes for the JDK of
+# executor_command, and executor_command ends with @contract-executor.args instead of
+# -jar contract-executor.jar (see sync_executor_launch).
 official_build=1518
 official_url=https://github.com/CREDITSCOM/node/releases/download/mainnet-4.2.532.0/Ubuntu20_Mainnet-4.2.532.0.tar.gz
 official_sha_executor=592510d1586818348c65bea9b443e7f58aa6947113e43aa8906af8426aeef028
@@ -165,7 +169,14 @@ download_executor() {
             && curl -fsSL -o "$dir/sc-api-support.jar" "$community_url/sc-api-support.jar" \
             && curl -fsSL -o "$dir/SHA256SUMS" "$community_url/SHA256SUMS" \
             || { echo "   The download from GitHub failed."; return 1; }
-        for f in contract-executor.jar sc-api-support.jar; do
+        # a release that runs as a Java module lists its core jar too
+        local files="contract-executor.jar sc-api-support.jar"
+        if grep -q ' \*\{0,1\}contract-executor-core.jar$' "$dir/SHA256SUMS"; then
+            curl -fsSL -o "$dir/contract-executor-core.jar" "$community_url/contract-executor-core.jar" \
+                || { echo "   The download from GitHub failed."; return 1; }
+            files="$files contract-executor-core.jar"
+        fi
+        for f in $files; do
             grep -q "^$(sha256 "$dir/$f")  *\*\{0,1\}$f\$" "$dir/SHA256SUMS" \
                 || { echo "   $f does not match the SHA256SUMS of the release."; return 1; }
         done
@@ -177,6 +188,74 @@ download_executor() {
         [ "$(sha256 "$dir/contract-executor.jar")" = "$official_sha_executor" ] \
             && [ "$(sha256 "$dir/sc-api-support.jar")" = "$official_sha_support" ] \
             || { echo "   The jars of the official release do not have the expected checksums."; return 1; }
+    fi
+}
+
+# writes contract-executor.args (the java @argfile of the executor's JVM options, as
+# packaging/executor-args.sh in the node repository) for the JDK of $1 (the java of executor_command),
+# naming the jars with the prefix $2 (their folder as executor_command names it, empty for this one)
+write_executor_args() {
+    local java=$1 prefix=$2 jdk modules
+    case "$java" in /*) ;; *) java="$(pwd)/$java" ;; esac
+    jdk=$(cd "$(dirname "$java")/.." 2>/dev/null && pwd) || return 1
+    if [ -f "$jdk/release" ]; then
+        modules=$(sed -n 's/^MODULES="\(.*\)"[[:space:]]*$/\1/p' "$jdk/release" | tr -d '\r' | tr ' ' '\n')
+    else
+        modules=$("$java" --list-modules 2>/dev/null | sed 's/@.*//')
+    fi
+    modules=$(printf '%s\n' "$modules" \
+        | grep -vx -e jdk.unsupported -e jdk.aot -e jdk.internal.vm.compiler -e jdk.internal.vm.compiler.management \
+        | grep . | paste -sd, -)
+    case ",$modules," in *,java.base,*) ;; *) return 1 ;; esac
+    printf '%s\n' --illegal-access=deny "--limit-modules $modules" "--add-modules ALL-DEFAULT" \
+        "--add-reads com.credits.contract.executor=ALL-UNNAMED" "-p ${prefix}contract-executor-core.jar" \
+        "-cp ${prefix}contract-executor.jar" "-m com.credits.contract.executor/com.credits.ExecutorApp" \
+        > "${prefix}contract-executor.args.tmp.$$" && mv "${prefix}contract-executor.args.tmp.$$" "${prefix}contract-executor.args"
+}
+
+# makes executor_command start the executor in this folder the way it needs: with
+# @contract-executor.args (made here for the JDK of executor_command) when contract-executor-core.jar
+# is here, with -jar contract-executor.jar otherwise; the java and its other options are kept. A
+# command that starts neither (a script, another jar) is left alone, with a note
+sync_executor_launch() {
+    local cmd java prefix new launch
+    cmd=$(current api executor_command)
+    java=$(printf '%s\n' "$cmd" | awk '{ print $1 }')
+    prefix=$(printf '%s\n' "$cmd" | awk '{
+        for (k = 2; k <= NF; k++) {
+            if ($k == "-jar" && $(k + 1) ~ /contract-executor\.jar$/) { p = $(k + 1); sub(/contract-executor\.jar$/, "", p); print p; exit }
+            if ($k ~ /^@.*contract-executor\.args$/) { p = substr($k, 2); sub(/contract-executor\.args$/, "", p); print p; exit }
+        }
+        print "none"
+    }')
+    if [ "$prefix" = none ]; then
+        [ ! -f contract-executor-core.jar ] || {
+            echo "executor_command starts neither -jar contract-executor.jar nor @contract-executor.args: it is kept."
+            echo "  The executor in this folder runs as a Java module: see contract-executor.args (README-COMMUNITY.txt)."
+        }
+        return 0
+    fi
+    if [ -f "${prefix}contract-executor-core.jar" ]; then
+        if ! write_executor_args "$java" "$prefix"; then
+            echo "contract-executor.args could not be written (no module list for the JDK of $java): executor_command is kept."
+            return 0
+        fi
+        launch="@${prefix}contract-executor.args"
+    else
+        launch="-jar ${prefix}contract-executor.jar"
+    fi
+    new=$(printf '%s\n' "$cmd" | awk -v launch="$launch" '{
+        out = ""
+        for (k = 1; k <= NF; k++) {
+            if (k > 1 && $k == "-jar" && $(k + 1) ~ /contract-executor\.jar$/) { out = out " " launch; k++; continue }
+            if (k > 1 && $k ~ /^@.*contract-executor\.args$/) { out = out " " launch; continue }
+            out = out " " $k
+        }
+        print substr(out, 2)
+    }')
+    if [ "$new" != "$cmd" ]; then
+        set_api_key executor_command "$new"
+        echo "$config: executor_command=$new"
     fi
 }
 
@@ -362,6 +441,10 @@ if [ -n "$(current api executor_command)" ]; then
     echo "   In this folder: $(describe_build "$have_build"); config.ini accepts ${cur_min:-1506}..${cur_max:-any}."
     if [ -n "$have_build" ] && [ -n "$support_build" ] && [ "$have_build" != "$support_build" ]; then
         echo "   sc-api-support.jar is $(describe_build "$support_build"): the two jars come from different packages."
+    fi
+    core_build=$(jar_build contract-executor-core.jar)
+    if [ -n "$have_build" ] && [ -n "$core_build" ] && [ "$have_build" != "$core_build" ]; then
+        echo "   contract-executor-core.jar is $(describe_build "$core_build"): it comes from another package."
     fi
     echo "   community: the latest community build, the official one with fixes (code of a contract that never"
     echo "              returns is stopped, tokens of every standard are reported to the API). Contracts give"
@@ -629,10 +712,10 @@ if [ "$executor_choice" != none ]; then
     set_aside() {
         local suffix=".bak-$stamp"
         [ "$(jar_build contract-executor.jar)" != "$official_build" ] || suffix=.official
-        for f in contract-executor.jar sc-api-support.jar; do
+        for f in contract-executor.jar sc-api-support.jar contract-executor-core.jar; do
             [ ! -f "$f" ] || mv "$f" "$f$suffix"
         done
-        echo "The previous executor jars are kept as contract-executor.jar$suffix and sc-api-support.jar$suffix."
+        echo "The previous executor jars are kept as contract-executor.jar$suffix and sc-api-support.jar$suffix$([ ! -f "contract-executor-core.jar$suffix" ] || echo " (and contract-executor-core.jar$suffix)")."
     }
     case "$executor_action" in
         download)
@@ -642,6 +725,7 @@ if [ "$executor_choice" != none ]; then
             if download_executor "$executor_choice" "$dl"; then
                 set_aside
                 mv "$dl/contract-executor.jar" "$dl/sc-api-support.jar" .
+                [ ! -f "$dl/contract-executor-core.jar" ] || mv "$dl/contract-executor-core.jar" .
                 echo "contract-executor.jar and sc-api-support.jar replaced: $(describe_build "$(jar_build contract-executor.jar)")."
             else
                 executor_action=manual
@@ -656,6 +740,13 @@ if [ "$executor_choice" != none ]; then
             echo "The official executor jars are back."
             ;;
     esac
+    # executor_command follows the jars now in the folder: an existing install whose command still
+    # runs -jar gets @contract-executor.args once the core jar is here, and back
+    sync_executor_launch
+    # the package's pruned template too, for a folder started with --config-file config.pruned.ini
+    if [ -f config.pruned.ini ] && [ -n "$(config=config.pruned.ini current api executor_command)" ]; then
+        config=config.pruned.ini; sync_executor_launch; config=config.ini
+    fi
     build=$(jar_build contract-executor.jar)
     if [ -n "$build" ]; then
         min=$(current api executor_commit_min)
@@ -667,17 +758,19 @@ if [ "$executor_choice" != none ]; then
         echo
         echo "To use the $executor_choice executor, with the node stopped:"
         if [ "$executor_choice" = community ]; then
-            echo "  copy contract-executor.jar and sc-api-support.jar, both, from the csnode folder of the community"
-            echo "  package (or from $community_url/...) into $(pwd),"
+            echo "  copy contract-executor.jar and sc-api-support.jar, both, and contract-executor-core.jar when the"
+            echo "  release has it, from the csnode folder of the community package (or from $community_url/...)"
+            echo "  into $(pwd),"
         else
             echo "  copy contract-executor.jar and sc-api-support.jar, both, from the official release"
             echo "  ($official_url) into $(pwd),"
         fi
-        echo "  then run this set-up again: it makes config.ini accept their build (executor_commit_min/max)."
+        echo "  then run this set-up again: it makes config.ini accept their build (executor_commit_min/max)"
+        echo "  and start them the way they need (executor_command)."
     fi
     echo
     echo "Updating this folder later: a new node binary is not enough when its package brings a new executor."
-    echo "Copy node, contract-executor.jar and sc-api-support.jar together, then run the set-up again."
+    echo "Copy node, contract-executor.jar, sc-api-support.jar and contract-executor-core.jar together, then run the set-up again."
 fi
 
 if [ "$first" = github ]; then

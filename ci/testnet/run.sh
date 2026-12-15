@@ -59,7 +59,12 @@
 #        account through its own API, and CONTRACT_READ_RATE (default 5) Counter.get reads (getters,
 #        no transaction) a second over every node; latencies in contracts-stats.json
 #        EXECUTOR_JAR_ALT (optional, with CONTRACTS): the even nodes run this executor jar instead, on the
-#        same JDK, so any result that differs from the release executor's fails the contract consensus
+#        same JDK, so any result that differs from the release executor's fails the contract consensus;
+#        EXECUTOR_ALT_NODES (comma separated, default the even nodes): the nodes that run it instead.
+#        An executor jar with contract-executor-core.jar next to it runs as a Java module: java starts
+#        with an @argfile of its JVM options (packaging/executor-args.sh, for EXECUTOR_JDK), otherwise
+#        with -jar. EXECUTOR_JAVA_OPTS / EXECUTOR_JAVA_OPTS_ALT: more JVM options for the nodes running
+#        EXECUTOR_JAR / EXECUTOR_JAR_ALT (space separated)
 #        BIN_ALT (optional): the even nodes run this node binary instead, so a block or contract result
 #        that differs from BIN's shows up as a diverging state
 #        BIN_ALT_OFFICIAL=1: BIN_ALT is the official node (ci/official/testnet-hooks.patch, and
@@ -802,8 +807,33 @@ if [ "$CONTRACTS" = "1" ]; then
         fi
     done
     echo "test contracts compile against the executor's class path"
-    [ -z "${EXECUTOR_JAR_ALT:-}" ] || echo "mixed executors: even nodes run $EXECUTOR_JAR_ALT"
+    # the launch of each jar: the module options of an executor shipped with its core jar, or -jar
+    for kind in main alt; do
+        jar=$EXECUTOR_JAR
+        [ "$kind" = main ] || jar=${EXECUTOR_JAR_ALT:-}
+        [ -n "$jar" ] || continue
+        if [ -f "$(dirname "$jar")/contract-executor-core.jar" ]; then
+            "$REPO/packaging/executor-args.sh" "$EXECUTOR_JDK" "$(dirname "$jar")" > "$WORK/executor-$kind.args"
+            echo "executor $jar runs as a Java module (@$WORK/executor-$kind.args)"
+        fi
+    done
+    if [ -n "${EXECUTOR_JAR_ALT:-}" ]; then
+        if [ -z "${EXECUTOR_ALT_NODES:-}" ]; then
+            EXECUTOR_ALT_NODES=$(seq 2 2 "$ALL_NODES" | paste -sd, -)
+        fi
+        export EXECUTOR_ALT_NODES
+        echo "mixed executors: nodes $EXECUTOR_ALT_NODES run $EXECUTOR_JAR_ALT${EXECUTOR_JAVA_OPTS_ALT:+ (JVM options $EXECUTOR_JAVA_OPTS_ALT)}, the others $EXECUTOR_JAR${EXECUTOR_JAVA_OPTS:+ (JVM options $EXECUTOR_JAVA_OPTS)}"
+    fi
 fi
+
+# the executor of node i: main or alt (EXECUTOR_ALT_NODES)
+executor_kind() {
+    if [ -n "${EXECUTOR_JAR_ALT:-}" ] && case ",$EXECUTOR_ALT_NODES," in *",$1,"*) true ;; *) false ;; esac; then
+        echo alt
+    else
+        echo main
+    fi
+}
 
 # public API on node 1 for fund.py; with CONTRACTS every node gets one (contracts.py compares their
 # contract states) and its own executor, started by the node through executor.sh
@@ -853,11 +883,14 @@ contract.executor.node.api.host=127.0.0.1
 contract.executor.read.client.timeout=0
 jdk.path=$EXECUTOR_JDK
 PROPS
-    local jar=$EXECUTOR_JAR
-    if [ -n "${EXECUTOR_JAR_ALT:-}" ] && [ $((i % 2)) -eq 0 ]; then jar=$EXECUTOR_JAR_ALT; fi
-    # the marker lets run.sh stop the executor of a stopped node
-    printf '#!/bin/sh\ncd "$(dirname "$0")"\nexec "%s" -Xmx384m -XX:MaxMetaspaceSize=256m -Dcs.testnet.node=n%s -jar "%s" >> executor.log 2>&1\n' \
-        "$EXECUTOR_JDK/bin/java" "$i" "$jar" > "$WORK/n$i/executor.sh"
+    local kind jar opts launch
+    kind=$(executor_kind "$i")
+    if [ "$kind" = alt ]; then jar=$EXECUTOR_JAR_ALT opts=${EXECUTOR_JAVA_OPTS_ALT:-}; else jar=$EXECUTOR_JAR opts=${EXECUTOR_JAVA_OPTS:-}; fi
+    if [ -f "$WORK/executor-$kind.args" ]; then launch="@$WORK/executor-$kind.args"; else launch="-jar $jar"; fi
+    # the marker lets run.sh stop the executor of a stopped node (followed by a space); the options
+    # and the jar's path have no spaces
+    printf '#!/bin/sh\ncd "$(dirname "$0")"\nexec "%s" -Xmx384m -XX:MaxMetaspaceSize=256m -Dcs.testnet.node=n%s %s%s >> executor.log 2>&1\n' \
+        "$EXECUTOR_JDK/bin/java" "$i" "${opts:+$opts }" "$launch" > "$WORK/n$i/executor.sh"
     chmod +x "$WORK/n$i/executor.sh"
 }
 

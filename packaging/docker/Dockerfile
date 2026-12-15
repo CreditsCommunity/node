@@ -12,9 +12,14 @@ RUN apt-get update \
     && mkdir -p /data && chown credits:credits /data
 
 COPY package/ /opt/credits/
-# the terminal wallet on the PATH (docker exec -it <container> credits-wallet), its keys and
+# the executor's java @argfile names its jars relative to the package folder: the node runs in /data.
+# The terminal wallet on the PATH (docker exec -it <container> credits-wallet), its keys and
 # configuration on the volume, so that they outlive the container
 RUN mv /opt/credits/config.ini /opt/credits/config.ini.template \
+    && if [ -f /opt/credits/contract-executor.args ]; then \
+           sed -i -E 's#^(-p|-cp) #\1 /opt/credits/#' /opt/credits/contract-executor.args \
+           && grep -q '^-p /opt/credits/contract-executor-core.jar$' /opt/credits/contract-executor.args; \
+       fi \
     && ln -s /opt/credits/credits-wallet /usr/local/bin/credits-wallet
 # the node's own key (keys/NodePrivate.txt, made at the first start) is the wallet's account "node"
 ENV CREDITS_WALLET_HOME=/data/wallet CREDITS_WALLET_NODE_KEY=/data/keys/NodePrivate.txt

@@ -206,12 +206,19 @@ jobs:
           cmake --build build -j"$(nproc)" --target node
           ls -la build/client/node
 
+      # a release that runs as a Java module lists contract-executor-core.jar in its SHA256SUMS:
+      # make-package.sh then ships it with contract-executor.args
       - name: Fetch contract executor
         run: |
           mkdir -p executor
-          for jar in contract-executor.jar sc-api-support.jar; do
-            curl -sSfL -o "executor/$jar" "https://github.com/CreditsCommunity/contract-executor/releases/download/${EXECUTOR_TAG}/$jar"
+          base="https://github.com/CreditsCommunity/contract-executor/releases/download/${EXECUTOR_TAG}"
+          curl -sSfL -o executor/SHA256SUMS "$base/SHA256SUMS"
+          jars="contract-executor.jar sc-api-support.jar"
+          ! grep -q ' \*\{0,1\}contract-executor-core.jar$' executor/SHA256SUMS || jars="$jars contract-executor-core.jar"
+          for jar in $jars; do
+            curl -sSfL -o "executor/$jar" "$base/$jar"
           done
+          (cd executor && sha256sum -c --ignore-missing SHA256SUMS)
           unzip -p executor/contract-executor.jar git.properties | grep -E 'commit.id=|total.commit.count='
 
       # mirrored once from the official release; later runs take it from the mirror
@@ -319,12 +326,19 @@ jobs:
           pattern: node-*-${{ github.sha }}
           path: nodes
 
+      # a release that runs as a Java module lists contract-executor-core.jar in its SHA256SUMS:
+      # make-package.sh then ships it with contract-executor.args
       - name: Fetch contract executor
         run: |
           mkdir -p executor
-          for jar in contract-executor.jar sc-api-support.jar; do
-            curl -sSfL -o "executor/$jar" "https://github.com/CreditsCommunity/contract-executor/releases/download/${EXECUTOR_TAG}/$jar"
+          base="https://github.com/CreditsCommunity/contract-executor/releases/download/${EXECUTOR_TAG}"
+          curl -sSfL -o executor/SHA256SUMS "$base/SHA256SUMS"
+          jars="contract-executor.jar sc-api-support.jar"
+          ! grep -q ' \*\{0,1\}contract-executor-core.jar$' executor/SHA256SUMS || jars="$jars contract-executor-core.jar"
+          for jar in $jars; do
+            curl -sSfL -o "executor/$jar" "$base/$jar"
           done
+          (cd executor && sha256sum -c --ignore-missing SHA256SUMS)
 
       # the same tag and the same pin as the Linux packages (the job's outputs)
       - name: Fetch the wallet

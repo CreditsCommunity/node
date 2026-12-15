@@ -337,6 +337,40 @@ jobs:
           grep -a "contract-executor.jar and sc-api-support.jar replaced: build [0-9]* (community)" setup5.txt
           test -f csnode-exec/contract-executor.jar && test -f csnode-exec/sc-api-support.jar
 
+      # an executor release that runs as a Java module ships contract-executor-core.jar: the set-up
+      # writes contract-executor.args for the folder's JDK and executor_command starts java with it
+      # (config.ini and config.pruned.ini); without the core jar it goes back to -jar. The copy of
+      # the executor jar stands in for the core jar: only the file's presence and the JDK's module
+      # list matter here, and the JDK of each system must resolve that list
+      - name: Executor launched as a Java module
+        run: |
+          cp -a csnode-clean csnode-mod && rm -f csnode-mod/config.ini.bak-*
+          tr -d '\r' < csnode-mod/config.ini | grep -q '^executor_command=.* -jar contract-executor.jar$'
+          cp csnode-mod/contract-executor.jar csnode-mod/contract-executor-core.jar
+          # storage, database, first start (sync), share, community bootstrap, executor (Enter: community),
+          # wallet, token cache, start, write
+          bash setup-run.sh csnode-mod 'pruned\nlmdb\nsync\nno\n\n\nno\n\nno\n\n' 2>&1 | tee setup-mod.txt | tail -8
+          grep -a "config.ini: executor_command=.* @contract-executor.args" setup-mod.txt
+          tr -d '\r' < csnode-mod/config.ini | grep -E '^executor_command=[^ ]+java(\.exe)? -Xmx768m -XX:MaxMetaspaceSize=256m @contract-executor.args$'
+          tr -d '\r' < csnode-mod/config.pruned.ini | grep -E '^executor_command=.* @contract-executor.args$'
+          args=csnode-mod/contract-executor.args
+          cat "$args"
+          tr -d '\r' < "$args" | grep -qx -- '-p contract-executor-core.jar'
+          tr -d '\r' < "$args" | grep -qx -- '-cp contract-executor.jar'
+          tr -d '\r' < "$args" | grep -qx -- '-m com.credits.contract.executor/com.credits.ExecutorApp'
+          mods=$(tr -d '\r' < "$args" | sed -n 's/^--limit-modules //p')
+          case ",$mods," in *,jdk.unsupported,*|*,jdk.aot,*) echo "FAIL: $mods"; exit 1 ;; *,java.base,*,java.sql,*) ;; *) echo "FAIL: $mods"; exit 1 ;; esac
+          java=$(tr -d '\r' < csnode-mod/config.ini | sed -n 's/^executor_command=\([^ ]*\) .*/\1/p' | tr '\\' /)
+          (cd csnode-mod && "$java" --limit-modules "$mods" --add-modules ALL-DEFAULT --list-modules > ../mod-list.txt)
+          ! grep -q '^jdk.unsupported@' mod-list.txt && grep -q '^java.net.http@' mod-list.txt && echo "the module list resolves on this JDK"
+          # a second run changes nothing; without the core jar the command goes back to -jar
+          bash setup-run.sh csnode-mod 'pruned\nlmdb\nsync\nno\n\n\nno\n\nno\n\n' > setup-mod2.txt 2>&1
+          ! grep -a "executor_command=" setup-mod2.txt
+          rm csnode-mod/contract-executor-core.jar
+          bash setup-run.sh csnode-mod 'pruned\nlmdb\nsync\nno\n\n\nno\n\nno\n\n' 2>&1 | tee setup-mod3.txt | tail -4
+          tr -d '\r' < csnode-mod/config.ini | grep -E '^executor_command=.* -jar contract-executor.jar$'
+          tr -d '\r' < csnode-mod/config.pruned.ini | grep -E '^executor_command=.* -jar contract-executor.jar$'
+
       - name: Full rocksdb set-up from a snapshot, with and without the backfill
         run: |
           # the package's config.ini, kept aside by the full berkeleydb set-up
