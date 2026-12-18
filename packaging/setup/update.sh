@@ -120,11 +120,15 @@ vercmp() {
         print 0 }'
 }
 
-fetch() { # fetch URL FILE (GITHUB_TOKEN, when set, raises GitHub's limit on API reads)
-    local auth=
-    case "$1" in https://api.github.com/*) [ -z "${GITHUB_TOKEN:-}" ] || auth="Authorization: Bearer $GITHUB_TOKEN" ;; esac
-    if command -v curl >/dev/null 2>&1; then curl -fsSL --retry 3 ${auth:+-H "$auth"} -o "$2" "$1"
-    elif command -v wget >/dev/null 2>&1; then wget -q ${auth:+--header="$auth"} -O "$2" "$1"
+fetch() { # fetch URL FILE (GITHUB_TOKEN, when set, raises GitHub's limit on API reads with curl; the
+    # header is read from a file descriptor, never put on a command line that ps shows)
+    if command -v curl >/dev/null 2>&1; then
+        case "$1" in
+            https://api.github.com/*) if [ -n "${GITHUB_TOKEN:-}" ]; then
+                curl -fsSL --retry 3 -H @<(printf 'Authorization: Bearer %s\n' "$GITHUB_TOKEN") -o "$2" "$1"; return; fi ;;
+        esac
+        curl -fsSL --retry 3 -o "$2" "$1"
+    elif command -v wget >/dev/null 2>&1; then wget -q -O "$2" "$1"
     else echo "Neither curl nor wget is installed."; return 1; fi
 }
 sha256() {
@@ -256,9 +260,12 @@ if [ "$as_root" = yes ] && [ "$owner_uid" != 0 ] && [ -z "${CREDITS_UPDATE_AS_OW
     fi
     echo "This folder belongs to $owner_name: the update continues as $owner_name."
     rc=0
-    sudo -u "#$owner_uid" -H env CREDITS_UPDATE_AS_OWNER=1 \
-        ${CREDITS_WALLET_HOME:+CREDITS_WALLET_HOME="$CREDITS_WALLET_HOME"} ${GITHUB_TOKEN:+GITHUB_TOKEN="$GITHUB_TOKEN"} \
-        "$self" ${orig_args[@]+"${orig_args[@]}"} --no-start || rc=$?
+    # the environment is passed by sudo itself (--preserve-env), not on the command line
+    export CREDITS_UPDATE_AS_OWNER=1
+    keep=CREDITS_UPDATE_AS_OWNER
+    [ -z "${CREDITS_WALLET_HOME:-}" ] || keep="$keep,CREDITS_WALLET_HOME"
+    [ -z "${GITHUB_TOKEN:-}" ] || keep="$keep,GITHUB_TOKEN"
+    sudo --preserve-env="$keep" -u "#$owner_uid" -H "$self" ${orig_args[@]+"${orig_args[@]}"} --no-start || rc=$?
     if [ -n "$unit" ]; then
         # exit code 3: the update changed the folder but did not finish (the service stays stopped)
         if [ "$rc" != 3 ] && [ "$start_after" = yes ]; then
