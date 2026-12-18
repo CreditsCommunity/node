@@ -240,6 +240,29 @@ function Sync-ExecutorLaunch([System.Collections.Generic.List[string]]$Lines, [s
     return ,$notes
 }
 
+# the value of a key in [api] of the lines, empty when not set
+function Api-Value([System.Collections.Generic.List[string]]$Lines, [string]$Key) {
+    $in = $false; $v = ''
+    foreach ($l in $Lines) {
+        if ($l -match '^\s*\[') { $in = ($l -match '^\s*\[api\]'); continue }
+        if ($in -and $l -match "^\s*$Key\s*=\s*(.*?)\s*$") { $v = $Matches[1] }
+    }
+    return $v
+}
+
+# makes [api] executor_commit_min..executor_commit_max of the lines accept the executor's build
+function Fit-ExecutorRange([System.Collections.Generic.List[string]]$Lines, [string]$Name, [int]$Build) {
+    $notes = New-Object System.Collections.Generic.List[string]
+    $min = Api-Value $Lines 'executor_commit_min'
+    $max = Api-Value $Lines 'executor_commit_max'
+    if ($min -and $Build -lt [int]$min) { Set-ApiKey $Lines 'executor_commit_min' "$Build"; $notes.Add("${Name}: executor_commit_min=$Build") }
+    if ($max -and $max -ne '-1' -and $Build -gt [int]$max) {
+        Set-ApiKey $Lines 'executor_commit_max' "$Build"
+        $notes.Add("${Name}: executor_commit_max=$Build (it was ${max}: the node would not start this executor)")
+    }
+    return ,$notes
+}
+
 # key=value in [api] of the lines, added at the end of the section when missing
 function Set-ApiKey([System.Collections.Generic.List[string]]$Lines, [string]$Key, [string]$Value) {
     $in = $false; $end = -1
@@ -451,7 +474,13 @@ $elevated = $false
 try {
     $elevated = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 } catch { }
-if (Test-Path -LiteralPath $walletBin) {
+if ($env:CREDITS_SETUP_UPDATE -eq '1' -and (Test-Path -LiteralPath $walletBin)) {
+    # run by update.ps1: the wallet's accounts are left as they are (only its profile is refreshed)
+    Write-Host '6. Wallet'
+    Write-Host "   An update: the wallet's accounts are left as they are (setup.bat adds one later)."
+    Write-Host ''
+    $wallet = 'no'
+} elseif (Test-Path -LiteralPath $walletBin) {
     Write-Host '6. Wallet'
     Write-Host '   credits-wallet.exe, in this folder, is a terminal wallet: it keeps keys on this machine, signs'
     Write-Host '   here and sends through this node. The user guide is wallet-guide.md.'
@@ -531,9 +560,13 @@ Write-Host "   finds the token in the account's history, or you add it there)."
 $tokens = Ask '   Keep a token cache? (yes/no)' $tokensDefault @('yes', 'no')
 Write-Host ''
 
-# 8. start now
-$start = Ask '8. Start the node when the set-up is done? (yes/no)' 'yes' @('yes', 'no')
-Write-Host ''
+# 8. start now (run by update.ps1: the update starts the node itself)
+if ($env:CREDITS_SETUP_UPDATE -eq '1') {
+    $start = 'no'
+} else {
+    $start = Ask '8. Start the node when the set-up is done? (yes/no)' 'yes' @('yes', 'no')
+    Write-Host ''
+}
 
 Write-Host 'Summary'
 Write-Host "  storage:      $storage"
@@ -657,25 +690,23 @@ if ($executorChoice -ne 'none') {
     # executor_command follows the jars now in the folder: an existing install whose command still
     # runs -jar gets @contract-executor.args once the core jar is here, and back; the package's
     # pruned template too, for a folder started with --config-file config.pruned.ini
+    # and both accept the build of the jars (executor_commit_min/max)
+    $build = Jar-Build 'contract-executor.jar'
     foreach ($n in (Sync-ExecutorLaunch $out 'config.ini')) { $executorNotes.Add($n) }
     if (Test-Path 'config.pruned.ini') {
         $pruned = New-Object System.Collections.Generic.List[string]
         foreach ($l in [System.IO.File]::ReadAllLines((Join-Path $PSScriptRoot 'config.pruned.ini'))) { $pruned.Add($l) }
         $prunedNotes = Sync-ExecutorLaunch $pruned 'config.pruned.ini'
+        if ($build -and (Api-Value $pruned 'executor_command')) {
+            foreach ($n in (Fit-ExecutorRange $pruned 'config.pruned.ini' $build)) { $prunedNotes.Add($n) }
+        }
         if ($prunedNotes.Count -gt 0) {
             [System.IO.File]::WriteAllLines((Join-Path $PSScriptRoot 'config.pruned.ini'), $pruned, (New-Object System.Text.ASCIIEncoding))
             foreach ($n in $prunedNotes) { $executorNotes.Add($n) }
         }
     }
-    $build = Jar-Build 'contract-executor.jar'
     if ($build) {
-        $min = Current 'api' 'executor_commit_min'
-        $max = Current 'api' 'executor_commit_max'
-        if ($min -and $build -lt [int]$min) { Set-ApiKey $out 'executor_commit_min' "$build"; $executorNotes.Add("config.ini: executor_commit_min=$build") }
-        if ($max -and $max -ne '-1' -and $build -gt [int]$max) {
-            Set-ApiKey $out 'executor_commit_max' "$build"
-            $executorNotes.Add("config.ini: executor_commit_max=$build (it was ${max}: the node would not start this executor)")
-        }
+        foreach ($n in (Fit-ExecutorRange $out 'config.ini' $build)) { $executorNotes.Add($n) }
     }
     if ($executorAction -eq 'manual') {
         $executorNotes.Add('')
@@ -835,4 +866,5 @@ if ($start -eq 'yes') {
     exit $LASTEXITCODE
 }
 Write-Host ''
+if ($env:CREDITS_SETUP_UPDATE -eq '1') { exit 0 }
 Write-Host "Start the node with: cd `"$PSScriptRoot`" ; node.exe $($nodeArgs -join ' ')"

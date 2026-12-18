@@ -72,12 +72,14 @@ install -m 644 "$here/mainnet/community_bootstrap.txt" "$dir/community_bootstrap
 
 # the guided set-up (setup.sh, or setup.bat with setup.ps1 on Windows): writes [snapshot] and [storage]
 if [ "$os" = windows ]; then
-    install -m 644 "$here/setup/setup.bat" "$here/setup/setup.ps1" "$dir/"
+    install -m 644 "$here/setup/setup.bat" "$here/setup/setup.ps1" "$here/setup/update.bat" "$here/setup/update.ps1" "$dir/"
     setup=setup.bat
+    update=update.bat
     setup_files="setup.bat, setup.ps1"
 else
-    install -m 755 "$here/setup/setup.sh" "$dir/"
+    install -m 755 "$here/setup/setup.sh" "$here/setup/update.sh" "$dir/"
     setup=./setup.sh
+    update=./update.sh
     setup_files=setup.sh
     # a systemd unit to run the node as a service on Linux (instructions inside)
     [ "$os" != linux ] || install -m 644 "$here/systemd/credits-node.service" "$dir/"
@@ -192,7 +194,15 @@ Wallet: $wexe, the terminal wallet of https://github.com/CreditsCommunity/wallet
   networks. The diag port (9088) and the API port (9090) listen on every interface: keep them
   closed to other hosts.
 
-Upgrading an existing folder (an official one too): stop the node, copy $exe, contract-executor.jar,
+Updating: cd csnode && $update
+  downloads the latest release for this system and checks it, stops the node (or its service),
+  replaces the program files (the replaced ones are kept in backup/), brings the release's
+  configuration changes into config.ini and asks about the ones that differ from yours, offers a
+  clean start (tick what to delete: chain data, peers, logs, old backups), runs the set-up (Enter
+  keeps every answer) and starts the node again. $update --check only looks for a new release;
+  $update --rollback puts the previous release back. The node's keys and the wallet are never touched.
+
+Upgrading by hand (an official folder too): stop the node, copy $exe, contract-executor.jar,
   sc-api-support.jar$core_files, community_bootstrap.txt, $setup_files, $wexe and the wallet guides
   from this package into it, then run $setup there. Copying only
   $exe keeps the old executor. The node starts an executor only if its build is within
