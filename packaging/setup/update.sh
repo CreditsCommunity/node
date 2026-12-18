@@ -29,6 +29,11 @@
 # Never touched: the node's keys (NodePrivate.txt, NodePublic.txt) and the wallet's accounts. The
 # data (db/, qs/, caches/) only when you tick it at step 5.
 #
+# Run with sudo in a folder another user owns (/opt/credits of the user credits, say), root only
+# stops and starts the node's systemd service: the update itself runs as that user.
+# Exit codes: 0 done (or nothing to do), 1 nothing was changed, 2 wrong options, 3 the folder was
+# changed but the update did not finish (run ./setup.sh, or ./update.sh --rollback).
+#
 # Runs with the bash of Linux and of macOS (3.2).
 set -eu
 
@@ -37,6 +42,8 @@ tag_prefix=community-v4.2.532-community.
 
 usage() { sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-2}"; }
 
+orig_args=("$@")
+self=$(cd "$(dirname "$0")" && pwd)/$(basename "$0")
 mode=update yes=no force=no start_after=yes want_version= package= clean_list= clean_given=no dir=
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -67,8 +74,9 @@ here=$(pwd -P)
 [ -f config.ini ] || { echo "No config.ini in $here: this is not a node folder."; exit 1; }
 [ ! -f /.dockerenv ] || { echo "This runs inside a container: update the Docker image instead (docker compose pull)."; exit 1; }
 
-# root in a folder another user owns writes only by renaming (never through a planted symlink) and
-# gives the new files to the folder's owner; a root-owned folder others can write to is refused
+# root: in a root-owned folder (others must not be able to write to it) the update runs as root; in a
+# folder another user owns, root only stops and starts the node's service and the update itself
+# runs as that user (below), so nothing there is written, deleted or started as root
 owner_uid=$(ls -nd . | awk '{ print $3 }')
 owner_gid=$(ls -nd . | awk '{ print $4 }')
 as_root=no
@@ -80,7 +88,6 @@ if [ "$(id -u)" = 0 ]; then
         esac
     fi
 fi
-give() { [ "$as_root" = no ] || [ "$owner_uid" = 0 ] || chown -R -h "$owner_uid:$owner_gid" "$@"; }
 for d in backup .update; do
     [ ! -L "$d" ] || { echo "$d is a symbolic link: remove it first."; exit 1; }
 done
@@ -230,6 +237,41 @@ start_node() {
     fi
 }
 
+# --- root in a folder another user owns ----------------------------------------------------------
+if [ "$as_root" = yes ] && [ "$owner_uid" != 0 ] && [ -z "${CREDITS_UPDATE_AS_OWNER:-}" ]; then
+    owner_name=$(ls -ld . | awk '{ print $3 }')
+    command -v sudo >/dev/null 2>&1 || { echo "This folder belongs to $owner_name: run update.sh as $owner_name."; exit 1; }
+    unit=
+    if [ "$mode" != check ]; then
+        find_node
+        if [ -n "$node_pid" ] && [ -n "$node_unit" ]; then
+            echo "The node runs as the service $node_unit: it stops now and saves its state (up to 5 minutes)."
+            systemctl stop "$node_unit"
+            unit=$node_unit
+        elif [ -n "$node_pid" ]; then
+            echo "The node of this folder is running (pid $node_pid), not as a service: stop it first (Ctrl+C in its"
+            echo "terminal, or kill -TERM $node_pid), then run update.sh again. Nothing was changed."
+            exit 1
+        fi
+    fi
+    echo "This folder belongs to $owner_name: the update continues as $owner_name."
+    rc=0
+    sudo -u "#$owner_uid" -H env CREDITS_UPDATE_AS_OWNER=1 \
+        ${CREDITS_WALLET_HOME:+CREDITS_WALLET_HOME="$CREDITS_WALLET_HOME"} ${GITHUB_TOKEN:+GITHUB_TOKEN="$GITHUB_TOKEN"} \
+        "$self" ${orig_args[@]+"${orig_args[@]}"} --no-start || rc=$?
+    if [ -n "$unit" ]; then
+        # exit code 3: the update changed the folder but did not finish (the service stays stopped)
+        if [ "$rc" != 3 ] && [ "$start_after" = yes ]; then
+            echo "Starting the service $unit..."
+            systemctl start "$unit"
+            echo "Started: journalctl -u $unit -f shows its output."
+        else
+            echo "The service $unit stays stopped: systemctl start $unit once the folder is right."
+        fi
+    fi
+    exit "$rc"
+fi
+
 # --- rollback ------------------------------------------------------------------------------------
 if [ "$mode" = rollback ]; then
     # the newest backup/<date>-<version> that has not been rolled back
@@ -243,6 +285,8 @@ if [ "$mode" = rollback ]; then
     [ "$answer" = yes ] || exit 0
     stop_node
     while read -r kind path; do
+        # the update writes top-level names of this folder only
+        case "$path" in ""|.|..|*/*) [ "$kind" = from ] || [ "$kind" = to ] || echo "skipped: $kind $path"; continue ;; esac
         case "$kind" in
             added)    rm -rf -- "$path"; echo "removed $path" ;;
             replaced) rm -rf -- "$path"; mv -- "$last/files/$path" "$path"; echo "restored $path" ;;
@@ -392,7 +436,6 @@ stop_node
 stamp=$(date +%Y%m%d-%H%M%S)
 bk=backup/$stamp-$installed
 mkdir -p "$bk/files"
-give backup
 { echo "from $installed"; echo "to $new_version"; } > "$bk/MANIFEST"
 
 # the files the update brings in place of the folder's own; the configuration (config*.ini) and the
@@ -410,7 +453,6 @@ replace() { # replace <path in the package>: the old one (file or folder) to the
     fi
     mkdir -p "$(dirname "$p")"
     mv -- "$new/$p" "$p"
-    give "$p"
 }
 echo
 echo "3. Program files"
@@ -535,8 +577,6 @@ merge_ini config.pruned.ini "$new/config.pruned.ini"
 for f in config.ini config.pruned.ini $lists; do
     [ ! -f "$new/$f" ] || cp "$new/$f" ".update/$f"
 done
-give .update config.ini
-[ ! -f config.pruned.ini ] || give config.pruned.ini
 
 # --- 5. clean start ------------------------------------------------------------------------------
 # clean_paths <item>: what each item deletes (the chain data as CREDITS_RESET of the Docker image)
@@ -598,7 +638,7 @@ if [ "$chosen" != " " ]; then
     if [ "$answer" = yes ]; then
         for p in $paths; do
             [ -e "$p" ] || [ -L "$p" ] || continue
-            rm -rf -- "$p" || { echo "Could not delete $p (permissions?): the update stops here, the new files are in place."; exit 1; }
+            rm -rf -- "$p" || { echo "Could not delete $p (permissions?): the update stops here, the new files are in place."; exit 3; }
         done
         echo "   Deleted."
     fi
@@ -629,7 +669,7 @@ if [ "$setup_ok" = no ]; then
     echo
     echo "The update is in place ($new_version) but the set-up did not finish: run ./setup.sh, then start the node."
     echo "(./update.sh --rollback goes back to $installed.)"
-    exit 1
+    exit 3
 fi
 
 # --- 7. start ------------------------------------------------------------------------------------

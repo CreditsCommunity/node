@@ -67,6 +67,13 @@ jobs:
             "$f parses"
           }
 
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Python packages
+        run: python -m pip install --quiet base58 pynacl
+
       - name: The old folder and the new package
         env:
           PACKAGE: ${{ matrix.package }}
@@ -177,6 +184,19 @@ jobs:
           test ! -e old2/csnode/db && test ! -e old2/csnode/qs
           cmp old2/csnode/NodePrivate.txt old-pristine/csnode/NodePrivate.txt
           grep -q "^executor_command=.*@contract-executor.args" old2/csnode/config.ini
+
+      # sudo in a folder another user owns: the update runs as that user, nothing there becomes root's
+      - name: Update with sudo in another user's folder (Linux)
+        if: matrix.os == 'linux'
+        run: |
+          sudo useradd --system --create-home credits-test
+          sudo cp -a old-pristine /srv/node && sudo cp packaging/setup/update.sh /srv/node/csnode/
+          sudo chown -R credits-test: /srv/node
+          sudo mkdir /srv/pkg && sudo cp "$PKG" "$(dirname "$PKG")/SHA256SUMS" /srv/pkg/ && sudo chmod -R a+rX /srv/pkg
+          (cd /srv/node/csnode && sudo ./update.sh --package "/srv/pkg/$(basename "$PKG")" --yes --no-start) 2>&1 | tee update5.txt | tail -8
+          grep -a "the update continues as credits-test" update5.txt
+          grep -a "Updated to" update5.txt
+          test -z "$(sudo find /srv/node -user root -print -quit)" || { sudo find /srv/node -user root | head; exit 1; }
 
       - name: The latest release from GitHub (Linux)
         if: matrix.os == 'linux'
