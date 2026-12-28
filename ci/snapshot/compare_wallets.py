@@ -8,8 +8,8 @@
 Python standard library only: a small Thrift client (binary protocol, buffered transport, as the
 node's API on port 9090) is built in, so it runs anywhere python3 does.
 
-1. Reads SyncStateGet from our node and from the official nodes (built-in list, or --official); keeps
-   those within --max-lag blocks of the highest head. Fewer than --min-official: exit 3.
+1. Reads SyncStateGet from our node and from the official nodes (built-in list, or --official), all at
+   the same moment once it is known which answer; keeps those within --max-lag blocks of the highest head. Fewer than --min-official: exit 3.
 2. Reads every wallet (WalletsGet, 100 per page, ordered by transaction count, overlapping pages)
    from our node and from the first --scan-official official nodes, in parallel.
 3. A wallet whose balance is not the same on all of them, a wallet missing from one of the scans and
@@ -324,6 +324,34 @@ def read_point(api, keys):
         node.close()
 
 
+def read_heads(nodes):
+    """{name: last block} of the nodes that answer. The heads are compared with one another, so they are
+    read at the same moment: a first pass, with retries, finds who answers (a node that is down takes
+    up to a minute, about 45 blocks), a second one reads those again, together and without retries."""
+    def head(api, timeout, retries):
+        node = Api(api, timeout=timeout, retries=retries)
+        try:
+            return node.sync_state()[0]
+        finally:
+            node.close()
+
+    def read(nodes, timeout, retries):
+        found = {}
+        with concurrent.futures.ThreadPoolExecutor(len(nodes)) as pool:
+            futs = [(name, api, pool.submit(head, api, timeout, retries)) for name, api in nodes]
+            for name, api, fut in futs:
+                try:
+                    found[name] = fut.result()
+                except Exception as e:
+                    log(f"{name} ({api}): no answer: {e}")
+        return found
+
+    answering = read(nodes, 20, 3)
+    if not answering:
+        return {}
+    return read([(n, a) for n, a in nodes if n in answering], 10, 1)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--ours", required=True, help="HOST:PORT of the node to check")
@@ -350,15 +378,7 @@ def main():
     started = datetime.datetime.now(datetime.timezone.utc)
 
     # 1. heads
-    heads = {}
-    for name, api in [("ours", args.ours)] + officials:
-        node = Api(api, timeout=20, retries=3)
-        try:
-            heads[name] = node.sync_state()[0]
-        except Exception as e:
-            log(f"{name} ({api}): no answer: {e}")
-        finally:
-            node.close()
+    heads = read_heads([("ours", args.ours)] + officials)
     if "ours" not in heads:
         log(f"FAIL: our node {args.ours} does not answer")
         return 1
