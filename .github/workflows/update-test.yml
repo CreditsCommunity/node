@@ -1,0 +1,232 @@
+name: Update script test
+
+# The update script (packaging/setup/update.sh, update.ps1 with update.bat) on a folder of an older
+# release, as a user would run it: FROM_TAG is installed with a node key, a database, logs, a key of
+# its own in config.ini and a peer of its own in known_hosts.txt; the package of TO_TAG, with this
+# branch's set-up and update scripts in it (as make-package.sh ships them), is the update. Checked:
+# the program files and the executor's launch (@contract-executor.args, executor_commit_max) in
+# config.ini and config.pruned.ini, the user's key and peer kept, the node key and the database
+# untouched, the clean start (logs, peers; the chain data on a terminal), a second run that has
+# nothing to do, the rollback to FROM_TAG; on Linux also the download of a published release from
+# GitHub (--check and a real update).
+on:
+  pull_request:
+    paths:
+      - 'packaging/setup/**'
+      - 'packaging/make-package.sh'
+      - '.github/workflows/update-test.yml'
+  push:
+    tags: ['update-test-*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  # the release Frank-like folders still run, and the newest one with a package for each system
+  FROM_TAG: community-v4.2.532-community.20.3
+  TO_TAG_LINUX: community-v4.2.532-community.20.5.2
+  TO_TAG_WINDOWS: community-v4.2.532-community.20.5.1
+
+jobs:
+  update:
+    name: Update (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: linux
+            runner: ubuntu-24.04
+            package: '*-linux-x64.tar.gz'
+          - os: windows
+            runner: windows-2022
+            package: '*-windows-x64.zip'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    env:
+      CREDITS_WALLET_HOME: ${{ github.workspace }}/wallet-home
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: The scripts parse
+        run: |
+          bash -n packaging/setup/update.sh
+          if command -v shellcheck >/dev/null; then shellcheck -S error packaging/setup/update.sh; fi
+
+      - name: The PowerShell scripts parse
+        shell: pwsh
+        run: |
+          foreach ($f in 'update.ps1', 'setup.ps1') {
+            $errors = $null
+            [System.Management.Automation.Language.Parser]::ParseFile("$PWD/packaging/setup/$f", [ref]$null, [ref]$errors) | Out-Null
+            if ($errors.Count) { $errors | ForEach-Object { $_.ToString() }; exit 1 }
+            "$f parses"
+          }
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Python packages
+        run: python -m pip install --quiet base58 pynacl
+
+      - name: The old folder and the new package
+        env:
+          PACKAGE: ${{ matrix.package }}
+        run: |
+          to=$TO_TAG_LINUX
+          [ "${{ matrix.os }}" != windows ] || to=$TO_TAG_WINDOWS
+          mkdir from to
+          gh release download "$FROM_TAG" --repo "$GITHUB_REPOSITORY" --dir from --pattern "$PACKAGE"
+          gh release download "$to" --repo "$GITHUB_REPOSITORY" --dir to --pattern "$PACKAGE"
+          extract() { case "$1" in *.zip) python -m zipfile -e "$1" "$2" ;; *) mkdir -p "$2" && tar -xzf "$1" -C "$2" ;; esac; }
+          # the new package with this branch's scripts, and its SHA256SUMS
+          extract "$(ls to/* | grep -v glibc | head -1)" to/x
+          if [ "${{ matrix.os }}" = windows ]; then
+            cp packaging/setup/setup.bat packaging/setup/setup.ps1 packaging/setup/update.bat packaging/setup/update.ps1 to/x/csnode/
+          else
+            cp packaging/setup/setup.sh packaging/setup/update.sh to/x/csnode/
+          fi
+          mkdir new
+          name=$(basename "$(ls to/* | grep -v glibc | grep -E '\.(zip|tar\.gz)$' | head -1)")
+          if [ "${{ matrix.os }}" = windows ]; then
+            (cd to/x && python -m zipfile -c "../../new/$name" csnode)
+          else
+            tar -C to/x --owner=0 --group=0 -czf "new/$name" csnode
+          fi
+          (cd new && python -c "import hashlib, sys; n = sys.argv[1]; print(hashlib.sha256(open(n, 'rb').read()).hexdigest() + '  ' + n)" "$name" > SHA256SUMS)
+          pkg=$PWD/new/$name
+          [ "${{ matrix.os }}" != windows ] || pkg=$(cygpath -w "$pkg")
+          echo "PKG=$pkg" >> "$GITHUB_ENV"
+          # the old folder: a node key, a database, logs, peers, a key and a peer of the user's own
+          extract "$(ls from/* | grep -v glibc | head -1)" old
+          python ci/testnet/gen_keys.py 1 keys >/dev/null
+          cp keys/n1/NodePublic.txt keys/n1/NodePrivate.txt old/csnode/
+          cd old/csnode
+          mkdir -p db/lmdb qs/0 caches log
+          echo data > db/lmdb/data.mdb && echo lmdb > db/.backend && echo checkpoint > qs/0/data
+          echo line > log/log_0.txt && echo '[]' > known_peers.json
+          awk '{ print } /^\[params\]/ { print "my_custom=42" }' config.ini > c && mv c config.ini
+          printf '1.2.3.4:9000 MyOwnPeerKeyxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n' >> known_hosts.txt
+          sed -i.orig 's/^executor_multi_instance=.*/executor_multi_instance=true/' config.ini && rm config.ini.orig
+          cd ../..
+          cp -a old old-pristine
+          cat > upd.sh <<'EOF'
+          # upd.sh <folder> <options...>: the update of this branch in a folder (stdin passed on)
+          dir=$1; shift
+          if [ -f "$dir/node.exe" ]; then
+            cp packaging/setup/update.bat packaging/setup/update.ps1 "$dir/"
+            cd "$dir" && cmd //c update.bat "$@"
+          else
+            cp packaging/setup/update.sh "$dir/"
+            cd "$dir" && ./update.sh "$@"
+          fi
+          EOF
+          cat > build.py <<'EOF'
+          # build.py <jar>: the build (git commit count) the executor jar reports
+          import re, sys, zipfile
+          print(re.search(r'git.total.commit.count=(\d+)', zipfile.ZipFile(sys.argv[1]).read('git.properties').decode()).group(1))
+          EOF
+
+      - name: Update without questions (clean the logs and the peers)
+        run: |
+          bash upd.sh old/csnode --package "$PKG" --yes --clean logs,peers --no-start 2>&1 | tee update1.txt | tail -30
+          c=old/csnode
+          build=$(python build.py $c/contract-executor.jar)
+          grep -a "Checksum verified" update1.txt
+          grep -a "known_hosts.txt: the package's list, and 1 line(s) of yours" update1.txt
+          grep -a "Updated to $(cat to/x/csnode/VERSION | tr -d '\r\n')" update1.txt
+          diff <(tr -d '\r' < $c/VERSION) <(tr -d '\r' < to/x/csnode/VERSION)
+          cmp $c/contract-executor.jar to/x/csnode/contract-executor.jar
+          test -f $c/contract-executor-core.jar
+          for f in config.ini config.pruned.ini; do
+            grep -q "^executor_command=.*@contract-executor.args" $c/$f || { echo "$f: executor_command"; exit 1; }
+            grep -q "^executor_commit_max=$build" $c/$f || { echo "$f: executor_commit_max"; exit 1; }
+          done
+          grep -q '^my_custom=42' $c/config.ini
+          grep -q '^1.2.3.4:9000 ' $c/known_hosts.txt
+          cmp $c/NodePrivate.txt old-pristine/csnode/NodePrivate.txt
+          cmp $c/NodePublic.txt old-pristine/csnode/NodePublic.txt
+          test -f $c/db/lmdb/data.mdb && test -f $c/qs/0/data
+          test ! -e $c/log && test ! -e $c/known_peers.json
+          ls $c/backup/*/MANIFEST
+
+      - name: A second run has nothing to do
+        run: |
+          bash upd.sh old/csnode --package "$PKG" --yes --no-start 2>&1 | tee update2.txt | tail -3
+          grep -a "nothing to update" update2.txt
+
+      - name: Roll back
+        run: |
+          bash upd.sh old/csnode --rollback --yes --no-start 2>&1 | tee rollback.txt | tail -20
+          c=old/csnode
+          diff <(tr -d '\r' < $c/VERSION) <(tr -d '\r' < old-pristine/csnode/VERSION)
+          cmp $c/config.ini old-pristine/csnode/config.ini
+          cmp $c/config.pruned.ini old-pristine/csnode/config.pruned.ini
+          cmp $c/contract-executor.jar old-pristine/csnode/contract-executor.jar
+          test ! -e $c/contract-executor-core.jar
+          test -f $c/db/lmdb/data.mdb
+
+      - name: Update with questions, a clean start of the chain data (Linux)
+        if: matrix.os == 'linux'
+        run: |
+          rm -rf old2 && cp -a old-pristine old2
+          # go on, tick 1 (chain), Enter, delete: yes; the set-up: storage, database, first start
+          # (sync: no download here), share, community bootstrap, executor, token cache, write;
+          # start: no
+          printf '\n1\n\nyes\n\n\nsync\n\n\n\n\n\n\n' | bash upd.sh old2/csnode --package "$PKG" 2>&1 | tee update3.txt | tail -30
+          grep -a "To delete: chain" update3.txt
+          grep -a "How should the node get the chain" update3.txt
+          test ! -e old2/csnode/db && test ! -e old2/csnode/qs
+          cmp old2/csnode/NodePrivate.txt old-pristine/csnode/NodePrivate.txt
+          grep -q "^executor_command=.*@contract-executor.args" old2/csnode/config.ini
+
+      # sudo in a folder another user owns: the update runs as that user, nothing there becomes root's
+      - name: Update with sudo in another user's folder (Linux)
+        if: matrix.os == 'linux'
+        run: |
+          sudo useradd --system --create-home credits-test
+          sudo cp -a old-pristine /srv/node && sudo cp packaging/setup/update.sh /srv/node/csnode/
+          sudo chown -R credits-test: /srv/node
+          sudo mkdir /srv/pkg && sudo cp "$PKG" "$(dirname "$PKG")/SHA256SUMS" /srv/pkg/ && sudo chmod -R a+rX /srv/pkg
+          (cd /srv/node/csnode && sudo ./update.sh --package "/srv/pkg/$(basename "$PKG")" --yes --no-start) 2>&1 | tee update5.txt | tail -8
+          grep -a "the update continues as credits-test" update5.txt
+          grep -a "Updated to" update5.txt
+          test -z "$(sudo find /srv/node -user root -print -quit)" || { sudo find /srv/node -user root | head; exit 1; }
+
+      - name: The latest release from GitHub (Linux)
+        if: matrix.os == 'linux'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          rm -rf old3 && cp -a old-pristine old3
+          bash upd.sh old3/csnode --check | tee check.txt
+          grep -a "installed: 4.2.532-community.20.3" check.txt
+          grep -a "An update is available" check.txt
+          rc=0
+          bash upd.sh old3/csnode --yes --no-start > update4.txt 2>&1 || rc=$?
+          tail -15 update4.txt
+          grep -a "Checksum verified" update4.txt
+          if grep -q CREDITS_SETUP_UPDATE old3/csnode/setup.sh; then
+            test "$rc" = 0
+          else
+            # a release from before the update script: its set-up cannot run without questions
+            test "$rc" = 1 && grep -a "cannot run without questions" update4.txt
+          fi
+          grep -q "^executor_commit_max=" old3/csnode/config.ini
+
+      - name: Collect
+        if: always()
+        run: |
+          mkdir -p collect
+          cp update*.txt rollback.txt check.txt collect/ 2>/dev/null || true
+          for d in old old2 old3; do [ ! -d $d/csnode ] || cp $d/csnode/config.ini collect/$d-config.ini; done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: update-${{ matrix.os }}
+          path: collect

@@ -44,6 +44,7 @@ lines under the new release.
 
 | PR | Change |
 |---|---|
+| #230 | Packaging: `update.sh` (Linux, macOS) and `update.bat`/`update.ps1` (Windows) update a node folder in place: download and checksum, stop, replace the program files with a backup and `--rollback`, merge the configuration, optional clean start, set-up, restart. The set-ups also fit the executor range in `config.pruned.ini`. |
 
 ## community.20.5.2 — 2026-12-15
 

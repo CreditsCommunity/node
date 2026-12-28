@@ -29,6 +29,7 @@ if [ "$(id -u)" = 0 ]; then
             || { echo "This folder belongs to $owner_name: run the set-up as $owner_name, not as root."; exit 1; }
         echo "This folder belongs to $owner_name: the set-up continues as $owner_name."
         exec sudo -u "#$owner_uid" -H env CREDITS_SETUP_INVOKER="${SUDO_USER:-root}" \
+            ${CREDITS_SETUP_UPDATE:+CREDITS_SETUP_UPDATE="$CREDITS_SETUP_UPDATE"} \
             ${CREDITS_WALLET_HOME:+CREDITS_WALLET_HOME="$CREDITS_WALLET_HOME"} "$(pwd)/$(basename "$0")" "$@"
     fi
     case "$(ls -ld . | cut -c6,9)" in
@@ -505,7 +506,11 @@ if [ -x "$wallet_bin" ]; then
     echo "   credits-wallet, in this folder, is a terminal wallet: it keeps keys on this machine, signs"
     echo "   here and sends through this node. The user guide is wallet-guide.md."
     me=$(id -un)
-    if [ "$(id -u)" = 0 ] && [ -z "$run_as" ]; then
+    if [ "${CREDITS_SETUP_UPDATE:-}" = 1 ]; then
+        # run by update.sh: the wallet's accounts are left as they are (only its profile is refreshed)
+        echo "   An update: the wallet's accounts are left as they are (./setup.sh adds one later)."
+        wallet=no
+    elif [ "$(id -u)" = 0 ] && [ -z "$run_as" ]; then
         echo "   The set-up runs as root, not through sudo: a wallet account is not created here (its keys"
         echo "   would belong to root). Later, as the user who runs the node:"
         echo "     cd $(printf '%q' "$(pwd)") && ./credits-wallet --config wallet.toml account new main"
@@ -611,10 +616,14 @@ ask "   Keep a token cache? (yes/no)" "$tokens_default" yes no
 tokens=$answer
 echo
 
-# 8. start now
-ask "8. Start the node when the set-up is done? (yes/no)" yes yes no
-start=$answer
-echo
+# 8. start now (run by update.sh: the update starts the node itself)
+if [ "${CREDITS_SETUP_UPDATE:-}" = 1 ]; then
+    start=no
+else
+    ask "8. Start the node when the set-up is done? (yes/no)" yes yes no
+    start=$answer
+    echo
+fi
 
 echo "Summary"
 echo "  storage:      $storage"
@@ -743,16 +752,20 @@ if [ "$executor_choice" != none ]; then
     # executor_command follows the jars now in the folder: an existing install whose command still
     # runs -jar gets @contract-executor.args once the core jar is here, and back
     sync_executor_launch
-    # the package's pruned template too, for a folder started with --config-file config.pruned.ini
-    if [ -f config.pruned.ini ] && [ -n "$(config=config.pruned.ini current api executor_command)" ]; then
-        config=config.pruned.ini; sync_executor_launch; config=config.ini
-    fi
+    # makes executor_commit_min..executor_commit_max of $config accept the build of the jars
     build=$(jar_build contract-executor.jar)
-    if [ -n "$build" ]; then
+    fit_executor_range() {
+        [ -n "$build" ] || return 0
+        local min max
         min=$(current api executor_commit_min)
         max=$(current api executor_commit_max)
-        if [ -n "$min" ] && [ "$build" -lt "$min" ] 2>/dev/null; then set_api_key executor_commit_min "$build"; echo "config.ini: executor_commit_min=$build"; fi
-        if [ -n "$max" ] && [ "$max" != -1 ] && [ "$build" -gt "$max" ] 2>/dev/null; then set_api_key executor_commit_max "$build"; echo "config.ini: executor_commit_max=$build (it was $max: the node would not start this executor)"; fi
+        if [ -n "$min" ] && [ "$build" -lt "$min" ] 2>/dev/null; then set_api_key executor_commit_min "$build"; echo "$config: executor_commit_min=$build"; fi
+        if [ -n "$max" ] && [ "$max" != -1 ] && [ "$build" -gt "$max" ] 2>/dev/null; then set_api_key executor_commit_max "$build"; echo "$config: executor_commit_max=$build (it was $max: the node would not start this executor)"; fi
+    }
+    fit_executor_range
+    # the package's pruned template too, for a folder started with --config-file config.pruned.ini
+    if [ -f config.pruned.ini ] && [ -n "$(config=config.pruned.ini current api executor_command)" ]; then
+        config=config.pruned.ini; sync_executor_launch; fit_executor_range; config=config.ini
     fi
     if [ "$executor_action" = manual ]; then
         echo
@@ -906,5 +919,6 @@ if [ "$start" = yes ]; then
     # shellcheck disable=SC2086
     exec "$node" $args
 fi
+[ "${CREDITS_SETUP_UPDATE:-}" = 1 ] && exit 0
 echo
 echo "Start the node with: cd \"$(pwd)\" && $node $args"

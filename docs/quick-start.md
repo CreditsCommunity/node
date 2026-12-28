@@ -314,7 +314,29 @@ every transfer is real.
 
 ## 9. Upgrading and keeping the database
 
-Docker: `docker compose pull && docker compose up -d`. Native:
+Docker: `docker compose pull && docker compose up -d`.
+
+Native, in place: run the update script in the `csnode` folder (`update.bat` on Windows).
+
+```sh
+cd csnode
+./update.sh --check     # is there a new release?
+./update.sh             # update: Enter keeps every default
+```
+
+It downloads the latest release for your system and checks it against the release's `SHA256SUMS`.
+It stops the node (or its systemd service; on Windows a node in a console window must be stopped
+with `Ctrl+C` first). It replaces the program files, keeping the replaced ones in
+`backup/<date>-<version>/`. It brings the release's configuration changes into `config.ini` and asks
+about the ones that differ from yours. Then it offers a clean start (tick what to delete: the chain
+data, the peers the node learned, the logs, old backups), runs the set-up of the new release (Enter
+keeps every answer) and starts the node again the way it ran. The node's keys, the wallet's accounts
+and the data are never touched unless you tick them. `./update.sh --rollback` puts the previous
+release back; `./update.sh --yes` updates without questions (for scripts). Packages released before
+the update script have none: download `update.sh` once from `packaging/setup/` in this repository
+into the `csnode` folder (`chmod +x update.sh`).
+
+Native, by hand into a new folder:
 
 1. **Stop the node cleanly**: `Ctrl+C` once and wait for the prompt, or
    `sudo systemctl stop credits-node`.
