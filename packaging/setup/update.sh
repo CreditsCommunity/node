@@ -259,8 +259,9 @@ stop_node() {
     sleep 2
     for e in $(executor_pids); do kill -KILL "$e" 2>/dev/null || true; done
     if db_locked; then
-        echo "Stopped, but another node is still using this folder (db/.lock is held): stop it, then run update.sh again."
-        echo "No file was changed."
+        echo "Stopped, but another process still holds db/.lock: stop it (lslocks shows it), then run update.sh again."
+        echo "No file was changed: the node starts again as it was."
+        start_node
         exit 1
     fi
     echo "Stopped."
