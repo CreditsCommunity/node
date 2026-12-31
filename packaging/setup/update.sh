@@ -147,19 +147,41 @@ unit_of() { # the system service a process belongs to (the path from its start: 
     # named system.slice/... below their own)
     [ ! -r "/proc/$1/cgroup" ] || sed -n 's#^[0-9]*:[^:]*:/system\.slice/\([^/]*\.service\)$#\1#p' "/proc/$1/cgroup" | head -1
 }
-uid_of() { # its effective user (not the owner of /proc/<pid>, which a process can turn into root)
-    if [ -r "/proc/$1/status" ]; then awk '/^Uid:/ { print $3 }' "/proc/$1/status"
-    else ps -o uid= -p "$1" | tr -d ' '; fi
+uids_of() { # its users: real, effective, saved, file system (a set-uid program keeps the real one of who
+    # started it; not the owner of /proc/<pid>, which a process can turn into root)
+    if [ -r "/proc/$1/status" ]; then awk '/^Uid:/ { print $2, $3, $4, $5 }' "/proc/$1/status"
+    else ps -o ruid= -o uid= -p "$1"; fi
 }
-# trusted_node <pid> <its program>: root stops the node and runs its command line again, so for root a
-# process called node in this folder is not enough, anybody can start one. It must run this folder's
-# program, and as root or the folder's owner, or as a system service (any user: only the service
-# is started again then).
+# trusted_node <pid> <its program>: for root a process called node in this folder is not enough, anybody
+# can start one. It must run this folder's program, and as root or the folder's owner, or as the
+# main process of a system service (any user) or in one that works in this folder.
 trusted_node() {
     [ "$as_root" = yes ] || return 0
     case "$2" in "$here/node"|"$here/node (deleted)") ;; *) return 1 ;; esac
-    case "$(uid_of "$1")" in 0|"$owner_uid") return 0 ;; esac
-    [ -n "$(unit_of "$1")" ]
+    local u uids unit ok=yes
+    uids=$(uids_of "$1")
+    [ -n "$uids" ] || return 1
+    for u in $uids; do case "$u" in 0|"$owner_uid") ;; *) ok=no ;; esac; done
+    [ "$ok" = no ] || return 0
+    unit=$(unit_of "$1")
+    [ -n "$unit" ] || return 1
+    [ "$(systemctl show --property MainPID --value "$unit" 2>/dev/null)" = "$1" ] \
+        || [ "$(systemctl show --property WorkingDirectory --value "$unit" 2>/dev/null)" = "$here" ]
+}
+# plain_command: root starts again only a command made of these options with names in this folder that
+# are root's own. The command line was read from a process, which can change between two reads.
+plain_command() {
+    local i=1 v
+    while [ $i -lt ${#node_cmd[@]} ]; do
+        case "${node_cmd[$i]}" in
+            --config-file|--db-path) i=$((i + 1)); v=${node_cmd[$i]:-} ;;
+            --config-file=*|--db-path=*) v=${node_cmd[$i]#*=} ;;
+            *) return 1 ;;
+        esac
+        case "$v" in ""|-*|.|..|*/*) return 1 ;; esac
+        [ -e "$v" ] && [ ! -L "$v" ] && [ "$(ls -nd "$v" | awk '{ print $3 }')" = 0 ] || return 1
+        i=$((i + 1))
+    done
 }
 find_node() {
     node_pid= node_unit=
@@ -200,11 +222,12 @@ executor_pids() {
 systemctl_() { if [ "$as_root" = yes ]; then systemctl "$@"; else sudo systemctl "$@"; fi; }
 
 was_running=no
+db_locked() { [ -f db/.lock ] && command -v flock >/dev/null 2>&1 && ! flock -n db/.lock true 2>/dev/null; }
 stop_node() {
     find_node
     if [ -z "$node_pid" ]; then
         # a node of another user (or in a container) is not visible here, but it holds db/.lock
-        if [ -f db/.lock ] && command -v flock >/dev/null 2>&1 && ! flock -n db/.lock true 2>/dev/null; then
+        if db_locked; then
             echo "A node is using this folder (db/.lock is held) but update.sh cannot see it (another user? a container?)."
             echo "Stop it first, then run update.sh again. Nothing was changed."
             exit 1
@@ -229,6 +252,11 @@ stop_node() {
     for e in $(executor_pids); do kill -TERM "$e" 2>/dev/null || true; done
     sleep 2
     for e in $(executor_pids); do kill -KILL "$e" 2>/dev/null || true; done
+    if db_locked; then
+        echo "Stopped, but another node is still using this folder (db/.lock is held): stop it, then run update.sh again."
+        echo "No file was changed."
+        exit 1
+    fi
     echo "Stopped."
 }
 
@@ -239,6 +267,11 @@ start_node() {
         echo "Starting the service $node_unit..."
         systemctl_ start "$node_unit"
         echo "Started: journalctl -u $node_unit -f shows its output; its log is in $here/log/."
+        return 0
+    fi
+    if [ "$as_root" = yes ] && ! plain_command; then
+        echo "The node was started with options that root does not repeat by itself: start it yourself."
+        printf 'It ran in %s as:' "$here"; printf ' %q' "${node_cmd[@]}"; echo
         return 0
     fi
     local default=no
