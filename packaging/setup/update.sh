@@ -143,6 +143,24 @@ installed=$(tr -d '[:space:]' < VERSION 2>/dev/null || true)
 # the node process of this folder (its working folder or its binary is here), its systemd unit, and
 # the command it was started with (to start it again the same way)
 node_pid= node_unit= node_cmd=()
+unit_of() { # the system service a process belongs to (the path from its start: a user can make cgroups
+    # named system.slice/... below their own)
+    [ ! -r "/proc/$1/cgroup" ] || sed -n 's#^[0-9]*:[^:]*:/system\.slice/\([^/]*\.service\)$#\1#p' "/proc/$1/cgroup" | head -1
+}
+uid_of() { # its effective user (not the owner of /proc/<pid>, which a process can turn into root)
+    if [ -r "/proc/$1/status" ]; then awk '/^Uid:/ { print $3 }' "/proc/$1/status"
+    else ps -o uid= -p "$1" | tr -d ' '; fi
+}
+# trusted_node <pid> <its program>: root stops the node and runs its command line again, so for root a
+# process called node in this folder is not enough, anybody can start one. It must run this folder's
+# program, and as root or the folder's owner, or as a system service (any user: only the service
+# is started again then).
+trusted_node() {
+    [ "$as_root" = yes ] || return 0
+    case "$2" in "$here/node"|"$here/node (deleted)") ;; *) return 1 ;; esac
+    case "$(uid_of "$1")" in 0|"$owner_uid") return 0 ;; esac
+    [ -n "$(unit_of "$1")" ]
+}
 find_node() {
     node_pid= node_unit=
     local p cwd exe
@@ -152,14 +170,16 @@ find_node() {
             exe=$(readlink /proc/$p/exe 2>/dev/null || true)
         else
             cwd=$(lsof -a -p "$p" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p' | head -1)
-            exe=
+            exe=$(lsof -a -p "$p" -d txt -Fn 2>/dev/null | sed -n 's/^n//p' | head -1)
         fi
-        if [ "$cwd" = "$here" ] || [ "$exe" = "$here/node" ]; then node_pid=$p; break; fi
+        if [ "$cwd" = "$here" ] || [ "$exe" = "$here/node" ]; then
+            trusted_node "$p" "$exe" || continue
+            node_pid=$p
+            break
+        fi
     done
     [ -n "$node_pid" ] || return 0
-    if [ -r /proc/$node_pid/cgroup ]; then
-        node_unit=$(sed -n 's#.*/system\.slice/\([^/]*\.service\)$#\1#p' /proc/$node_pid/cgroup | head -1)
-    fi
+    node_unit=$(unit_of "$node_pid")
     node_cmd=()
     if [ -r /proc/$node_pid/cmdline ]; then
         while IFS= read -r -d '' a; do node_cmd+=("$a"); done < /proc/$node_pid/cmdline

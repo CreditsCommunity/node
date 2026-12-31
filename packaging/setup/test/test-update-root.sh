@@ -135,6 +135,26 @@ check "it is stopped" gone "$pid"
 check "it starts again with its own configuration" started_with --config-file config.pruned.ini
 stop_all
 
+echo "a folder of another user: that user updates it, without root"
+folder h
+chown -R "$stranger" "$here"
+run_as "$stranger" ./node --config-file config.pruned.ini
+: > started.txt
+setpriv --reuid "$stranger" --clear-groups ./update.sh --rollback --yes > "$top/out.txt" 2>&1 || true
+sleep 0.5
+check "the node is stopped" gone "$pid"
+check "it starts again as that user, with its own configuration" [ "$(cat started.txt)" = "uid=$stranger --config-file config.pruned.ini" ]
+stop_all
+
+echo "the same folder, updated by root while the node runs in a terminal"
+folder i
+chown -R "$stranger" "$here"
+run_as "$stranger" ./node --config-file config.pruned.ini
+rollback
+check "root asks to stop it first" grep -q "not as a service: stop it first" "$top/out.txt"
+check "it is not stopped" alive "$pid"
+stop_all
+
 if mkdir -p "$cg/system.slice/$unit" "$cg/update-test-$$/system.slice/$unit" 2>/dev/null && [ -f "$cg/system.slice/$unit/cgroup.procs" ]; then
     echo "the node runs as a system service, under its own user"
     folder f
