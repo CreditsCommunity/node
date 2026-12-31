@@ -147,26 +147,32 @@ unit_of() { # the system service a process belongs to (the path from its start: 
     # named system.slice/... below their own)
     [ ! -r "/proc/$1/cgroup" ] || sed -n 's#^[0-9]*:[^:]*:/system\.slice/\([^/]*\.service\)$#\1#p' "/proc/$1/cgroup" | head -1
 }
+own_unit() { # own_unit <pid>: that service, when it is the node's: the node is its main process, or it works in
+    # this folder or starts something of it. A node started by cron, say, is in cron's service.
+    local unit
+    unit=$(unit_of "$1")
+    [ -n "$unit" ] || return 0
+    if [ "$(systemctl show --property MainPID --value "$unit" 2>/dev/null)" = "$1" ] \
+        || [ "$(systemctl show --property WorkingDirectory --value "$unit" 2>/dev/null)" = "$here" ]; then echo "$unit"; return 0; fi
+    case "$(systemctl show --property ExecStart --value "$unit" 2>/dev/null)" in *"$here/"*) echo "$unit" ;; esac
+}
 uids_of() { # its users: real, effective, saved, file system (a set-uid program keeps the real one of who
     # started it; not the owner of /proc/<pid>, which a process can turn into root)
     if [ -r "/proc/$1/status" ]; then awk '/^Uid:/ { print $2, $3, $4, $5 }' "/proc/$1/status"
     else ps -o ruid= -o uid= -p "$1"; fi
 }
 # trusted_node <pid> <its program>: for root a process called node in this folder is not enough, anybody
-# can start one. It must run this folder's program, and as root or the folder's owner, or as the
-# main process of a system service (any user) or in one that works in this folder.
+# can start one. It must run this folder's program, and as root or the folder's owner, or in the
+# node's own system service (any user).
 trusted_node() {
     [ "$as_root" = yes ] || return 0
     case "$2" in "$here/node"|"$here/node (deleted)") ;; *) return 1 ;; esac
-    local u uids unit ok=yes
+    local u uids ok=yes
     uids=$(uids_of "$1")
     [ -n "$uids" ] || return 1
     for u in $uids; do case "$u" in 0|"$owner_uid") ;; *) ok=no ;; esac; done
     [ "$ok" = no ] || return 0
-    unit=$(unit_of "$1")
-    [ -n "$unit" ] || return 1
-    [ "$(systemctl show --property MainPID --value "$unit" 2>/dev/null)" = "$1" ] \
-        || [ "$(systemctl show --property WorkingDirectory --value "$unit" 2>/dev/null)" = "$here" ]
+    [ -n "$(own_unit "$1")" ]
 }
 # plain_command: root starts again only a command made of these options with names in this folder that
 # are root's own. The command line was read from a process, which can change between two reads.
@@ -201,7 +207,7 @@ find_node() {
         fi
     done
     [ -n "$node_pid" ] || return 0
-    node_unit=$(unit_of "$node_pid")
+    node_unit=$(own_unit "$node_pid")
     node_cmd=()
     if [ -r /proc/$node_pid/cmdline ]; then
         while IFS= read -r -d '' a; do node_cmd+=("$a"); done < /proc/$node_pid/cmdline
