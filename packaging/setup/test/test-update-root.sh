@@ -55,7 +55,14 @@ C
 fi
 
 mkdir "$top/bin" "$top/other"
-printf '#!/bin/sh\necho "$@" >> %s/systemctl.txt\n[ "$1" != stop ] || pkill -KILL -F %s/unit.pid\n' "$top" "$top" > "$top/bin/systemctl"
+cat > "$top/bin/systemctl" <<S
+#!/bin/sh
+case "\$1" in
+    show) case "\$*" in *MainPID*) cat "$top/main.pid" ;; *WorkingDirectory*) echo / ;; esac; exit 0 ;;
+    stop) pkill -KILL -F "$top/unit.pid" ;;
+esac
+echo "\$@" >> "$top/systemctl.txt"
+S
 chmod 755 "$top/bin/systemctl"
 install -m 755 "$top/fake" "$top/other/node"
 export PATH=$top/bin:$PATH
@@ -155,20 +162,62 @@ check "root asks to stop it first" grep -q "not as a service: stop it first" "$t
 check "it is not stopped" alive "$pid"
 stop_all
 
+echo "root's node with a database folder of its own"
+folder n
+mkdir db
+run_as 0 ./node --db-path db --config-file=config.ini
+rollback
+check "it starts again with the same options" started_with --db-path db --config-file=config.ini
+stop_all
+
+echo "root's node with a configuration outside the folder"
+folder j
+run_as 0 ./node --config-file "$top/outside.ini"
+rollback
+check "it is stopped" gone "$pid"
+check "root does not start it by itself" nothing_started
+check "it says so" grep -q "start it yourself" "$top/out.txt"
+stop_all
+
+echo "root's node with a configuration in the folder that another user owns"
+folder k
+touch theirs.ini; chown "$stranger" theirs.ini
+run_as 0 ./node --config-file theirs.ini
+rollback
+check "root does not start it by itself" nothing_started
+stop_all
+
+echo "the folder's program is set-uid root and another user runs it"
+folder l
+chmod 4755 node
+run_as "$stranger" "$here/node" --config-file config.pruned.ini
+rollback
+check "it is not stopped" alive "$pid"
+check "nothing is started" nothing_started
+stop_all
+
 if mkdir -p "$cg/system.slice/$unit" "$cg/update-test-$$/system.slice/$unit" 2>/dev/null && [ -f "$cg/system.slice/$unit/cgroup.procs" ]; then
     echo "the node runs as a system service, under its own user"
     folder f
     run_as "$stranger" "$here/node" --config-file config.ini
-    echo "$pid" > "$cg/system.slice/$unit/cgroup.procs"; echo "$pid" > "$top/unit.pid"
+    echo "$pid" > "$cg/system.slice/$unit/cgroup.procs"; echo "$pid" | tee "$top/unit.pid" > "$top/main.pid"
     rollback
     check "the service is stopped and started" [ "$(tr '\n' ' ' < "$top/systemctl.txt")" = "stop $unit start $unit " ]
     check "nothing else is started" nothing_started
     stop_all
 
+    echo "another service's process runs the folder's node program"
+    folder m
+    run_as "$stranger" "$here/node" --config-file config.ini
+    echo "$pid" > "$cg/system.slice/$unit/cgroup.procs"; echo "$pid" > "$top/unit.pid"; echo 1 > "$top/main.pid"
+    rollback
+    check "that service is not touched" [ ! -s "$top/systemctl.txt" ]
+    stop_all
+
     echo "another user's process in a cgroup that only looks like a system service"
     folder g
     run_as "$stranger" "$here/node" --config-file config.ini
-    echo "$pid" > "$cg/update-test-$$/system.slice/$unit/cgroup.procs"; echo "$pid" > "$top/unit.pid"
+    echo "$pid" > "$cg/update-test-$$/system.slice/$unit/cgroup.procs"; echo "$pid" | tee "$top/unit.pid" > "$top/main.pid"
     rollback
     check "no service is touched" [ ! -s "$top/systemctl.txt" ]
     check "it is not stopped" alive "$pid"
