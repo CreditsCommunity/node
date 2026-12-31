@@ -214,6 +214,16 @@ if mkdir -p "$cg/system.slice/$unit" "$cg/update-test-$$/system.slice/$unit" 2>/
     check "that service is not touched" [ ! -s "$top/systemctl.txt" ]
     stop_all
 
+    echo "root's node started by another service (cron, say)"
+    folder o
+    run_as 0 ./node --config-file config.pruned.ini
+    echo "$pid" > "$cg/system.slice/$unit/cgroup.procs"; echo "$pid" > "$top/unit.pid"; echo 1 > "$top/main.pid"
+    rollback
+    check "that service is not touched" [ ! -s "$top/systemctl.txt" ]
+    check "the node is stopped" gone "$pid"
+    check "it starts again with its own configuration" started_with --config-file config.pruned.ini
+    stop_all
+
     echo "another user's process in a cgroup that only looks like a system service"
     folder g
     run_as "$stranger" "$here/node" --config-file config.ini
