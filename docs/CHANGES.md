@@ -44,6 +44,7 @@ lines under the new release.
 
 | PR | Change |
 |---|---|
+| #232 | Packaging: `update.sh` run by root takes a process for the folder's node only when it runs this folder's `node` program as root, as the folder's owner or in the node's own system service, and starts it again by itself only with plain options (`--config-file`, `--db-path`, files of root's in the folder). Before, in a folder owned by root, any user's process called `node` working there was stopped and its command line run again as root. A node started from another service (cron, say) no longer stops that service. Not in any release. |
 | #231 | ci: `ci/snapshot/compare_wallets.py` reads the heads of all nodes at the same moment, after finding which answer. Read one after another, official nodes that did not answer made the later ones look some 40 blocks ahead, and the pruned snapshot was not published from 2026-12-25 to 2026-12-28. CI only |
 | #230 | Packaging: `update.sh` (Linux, macOS) and `update.bat`/`update.ps1` (Windows) update a node folder in place: download and checksum, stop, replace the program files with a backup and `--rollback`, merge the configuration, optional clean start, set-up, restart. The set-ups also fit the executor range in `config.pruned.ini`. |
 

@@ -198,6 +198,13 @@ jobs:
           grep -a "Updated to" update5.txt
           test -z "$(sudo find /srv/node -user root -print -quit)" || { sudo find /srv/node -user root | head; exit 1; }
 
+      # as root: another user's process called node is neither stopped nor run again as root
+      - name: Whose node root stops and starts (Linux)
+        if: matrix.os == 'linux'
+        run: |
+          sudo packaging/setup/test/test-update-root.sh | tee update6.txt
+          if grep SKIPPED update6.txt; then exit 1; fi
+
       - name: The latest release from GitHub (Linux)
         if: matrix.os == 'linux'
         env:
