@@ -170,6 +170,19 @@ rollback
 check "it starts again with the same options" started_with --db-path db --config-file=config.ini
 stop_all
 
+echo "another user keeps db/.lock locked"
+folder p
+mkdir db; touch db/.lock
+run_as 0 ./node --config-file config.pruned.ini; own=$pid
+setpriv --reuid "$stranger" --clear-groups flock db/.lock sleep 30 & pids+=("$!"); locker=$!
+sleep 0.5
+rollback
+check "no file is changed" [ -f backup/20260101-000000-1/MANIFEST ]
+check "root's node was stopped" gone "$own"
+check "it is started again" started_with --config-file config.pruned.ini
+pkill -KILL -P "$locker" 2>/dev/null || true; kill -KILL "$locker" 2>/dev/null || true
+stop_all
+
 echo "root's node with a configuration outside the folder"
 folder j
 run_as 0 ./node --config-file "$top/outside.ini"
