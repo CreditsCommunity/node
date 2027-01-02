@@ -84,7 +84,8 @@ and macOS builds (`build-platforms.yml`). Also on PRs, by path: `release.yml` (p
 `upgrade-test-*`, `mainnet-join-*`, `platform-sync-*`): robustness scenarios, 5 to 61 node networks,
 the guided set-up on the three systems, upgrades from the official node on mainnet data. macOS
 jobs sometimes end "cancelled" because a runner was not acquired: `rerun-unacquired.yml` reruns
-them (up to twice per run) when no other job failed; rerun by hand only after that.
+them when no other job failed, once at once and then about every two hours for a day (at most 8
+attempts); rerun by hand only after that.
 
 ## Conventions
 

@@ -2,11 +2,12 @@ name: Rerun unacquired jobs
 
 # GitHub sometimes never assigns a macOS arm64 runner: after 15 minutes the job ends "cancelled"
 # with no runner and no steps ("The job was not acquired by Runner of type hosted even after multiple
-# attempts") and the whole run fails. Such a job never ran any code, so rerunning it is safe. This
-# workflow reruns the failed jobs of a run only when every failed job is of that kind, at most twice
-# per run. A job that ran and failed is never rerun here, except a job that only compares what the
-# others produced (`Compare the digests` of the platform check), which fails whenever one of them
-# never ran: it is rerun with them.
+# attempts") and the whole run fails. Such a job never ran any code, so rerunning it is safe.
+#
+# The shortage often lasts hours, mostly in the European afternoon: after one rerun at once, the
+# others are about two hours apart, until the run passes, has had 8 attempts or is a day old. A run
+# is rerun only when every failed job is of that kind; a job that ran and failed is never rerun here,
+# except one that only compares what the others produced. The rules are in ci/rerun-unacquired.sh.
 on:
   workflow_run:
     workflows:
@@ -14,33 +15,35 @@ on:
       - Testnet (macOS, Windows)
       - Platform consensus check
     types: [completed]
+  schedule:
+    - cron: '41 1-23/2 * * *'
+  workflow_dispatch:
 
 permissions:
   actions: write
+  contents: read
+
+# a second pass would find runs the first has just started again
+concurrency:
+  group: rerun-unacquired-${{ github.event.workflow_run.id || 'scheduled' }}
 
 jobs:
   rerun:
-    if: github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt < 3
+    if: >-
+      github.repository == 'CreditsCommunity/node' && (github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt == 1))
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
+      # the default branch's script, never a pull request's
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          sparse-checkout: ci/rerun-unacquired.sh
+          sparse-checkout-cone-mode: false
       - name: Rerun the jobs no runner picked up
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           RUN_ID: ${{ github.event.workflow_run.id }}
-          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
-        run: |
-          jobs=$(gh api "repos/$REPO/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs?per_page=100")
-          # Jobs that did not succeed and were not skipped by design.
-          bad=$(jq '[.jobs[] | select(.conclusion == "failure" or .conclusion == "cancelled")]' <<<"$jobs")
-          total=$(jq 'length' <<<"$bad")
-          unacquired=$(jq '[.[] | select((.steps | length) == 0 and (.runner_name // "") == "")] | length' <<<"$bad")
-          # jobs that only compare the results of the others: they fail when one of those never ran
-          downstream=$(jq '[.[] | select(.name == "Compare the digests" and ((.steps | length) > 0))] | length' <<<"$bad")
-          jq -r '.[] | "\(.name): \(.conclusion), steps \(.steps | length), runner \(.runner_name // "none")"' <<<"$bad"
-          if [ "$total" -eq 0 ] || [ "$unacquired" -eq 0 ] || [ $((unacquired + downstream)) -ne "$total" ]; then
-            echo "Not only unacquired jobs failed ($unacquired unacquired, $downstream comparison, of $total): no rerun."
-            exit 0
-          fi
-          echo "All $total failed jobs never got a runner: rerunning them (attempt $((ATTEMPT + 1)))."
-          gh run rerun "$RUN_ID" --failed --repo "$REPO"
+        run: ci/rerun-unacquired.sh ${RUN_ID:+"$RUN_ID"}
